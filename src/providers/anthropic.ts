@@ -19,6 +19,37 @@ export function anthropicMessages(messages: ChatMessage[]): unknown[] {
   );
 }
 
+const EPHEMERAL = { type: "ephemeral" } as const;
+
+/**
+ * Prompt caching (claude-api skill, shared/prompt-caching.md). The prompt
+ * renders tools, then system, then messages; a cache entry is the exact bytes
+ * up to a breakpoint, so only the stable front of the prompt is marked:
+ *
+ * 1. The system prompt's block: caches tools and system together, read by
+ *    every later request of the same kind (chat follow-ups, agent steps).
+ * 2. The last block before the newest message: the conversation so far, read
+ *    by the next request, which only appends to it. Chat history is plain
+ *    question and answer turns, so a follow-up reads it even though the page
+ *    goes with the newest message only (src/chat/prompt.ts buildMessages).
+ * 3. Top-level automatic caching: the newest message too (a page, a video
+ *    transcript, the agent's view), read by the next round of the same answer
+ *    (tool rounds, resumed server-tool turns, the agent's next step).
+ *
+ * Three of the four breakpoints a request may carry. Every string content is
+ * sent as a text block so a message renders the same whether it is marked or
+ * not. A prefix under the model's minimum (512 tokens on current models, up to
+ * 4,096 on older ones) is silently not cached and costs nothing extra; the
+ * 5-minute default lifetime fits chat follow-ups and agent steps.
+ */
+function withCache(system: string | undefined, messages: Array<Record<string, any>>): { system: unknown; messages: Array<Record<string, any>> } {
+  const blocks = messages.map((m) => ({ ...m, content: typeof m.content === "string" ? [{ type: "text", text: m.content }] : [...(m.content as Array<Record<string, unknown>>)] }));
+  const before = blocks[blocks.length - 2];
+  const last = before?.content.length ? before.content.length - 1 : -1;
+  if (before && last >= 0) before.content[last] = { ...before.content[last], cache_control: EPHEMERAL };
+  return { system: system ? [{ type: "text", text: system, cache_control: EPHEMERAL }] : system, messages: blocks };
+}
+
 interface Block {
   kind: "text" | "tool_use";
   id?: string;
@@ -92,17 +123,23 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
       let inputTokens = 0;
       let outputTokens = 0;
       let webSearches = 0;
+      let cacheReadTokens = 0;
+      let cacheWriteTokens = 0;
+      const cache = req.cache !== false;
+      // Marked once from the request's own messages, so a resumed turn keeps the same breakpoints.
+      const sent = cache ? withCache(req.system, anthropicMessages(req.messages) as Array<Record<string, any>>) : { system: req.system, messages: anthropicMessages(req.messages) };
       // Earlier parts of a paused turn, sent back so the server resumes it.
       let paused: RawBlock[] = [];
       let container: string | undefined;
       for (let round = 0; ; round++) {
-        const messages = anthropicMessages(req.messages);
+        const messages: unknown[] = [...sent.messages];
         if (paused.length) messages.push({ role: "assistant", content: paused });
         const body = {
           model: req.model,
           max_tokens: req.maxTokens,
           stream: true,
-          system: req.system,
+          ...(cache ? { cache_control: EPHEMERAL } : {}),
+          system: sent.system,
           messages,
           tools: tools.length ? tools : undefined,
           output_config: req.effort ? { effort: req.effort } : undefined,
@@ -143,11 +180,18 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         for await (const raw of readSse(res.body)) {
           const ev = raw as Record<string, any>;
           switch (ev.type) {
-            case "message_start":
-              inputTokens += ev.message?.usage?.input_tokens ?? 0;
+            case "message_start": {
+              // input_tokens is only the part after the last cache hit; the prompt is all three.
+              const u = ev.message?.usage ?? {};
+              const read = Number(u.cache_read_input_tokens) || 0;
+              const wrote = Number(u.cache_creation_input_tokens) || 0;
+              inputTokens += (u.input_tokens ?? 0) + read + wrote;
+              cacheReadTokens += read;
+              cacheWriteTokens += wrote;
               respOut = ev.message?.usage?.output_tokens ?? 0;
               if (typeof ev.message?.container?.id === "string") container = ev.message.container.id;
               break;
+            }
             case "content_block_start": {
               const cb = ev.content_block ?? {};
               if (cb.type === "web_fetch_tool_result") {
@@ -276,7 +320,16 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         }
         paused = [...paused, ...resumable(content)];
       }
-      yield { type: "usage", usage: { inputTokens, outputTokens, ...(webSearches ? { webSearches } : {}) } };
+      yield {
+        type: "usage",
+        usage: {
+          inputTokens,
+          outputTokens,
+          ...(webSearches ? { webSearches } : {}),
+          ...(cacheReadTokens ? { cacheReadTokens } : {}),
+          ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+        },
+      };
       yield { type: "done" };
     },
   };

@@ -857,6 +857,9 @@ export async function suggestCodes(
       ...(p.search ? { webSearchMaxUses: p.searches ?? SEARCH_USES } : {}),
       webFetch: p.fetch,
       ...(p.fetch ? { webFetchMaxUses: p.fetches ?? FETCH_USES } : {}),
+      // Passes run side by side, so none can read another's cache entry, and
+      // each prompt is sent once: a cache write would only add its premium.
+      cache: false,
       signal: ac.signal,
     };
     // Each pass starts on a line of its own: a reply that ended without a

@@ -5,6 +5,8 @@ import type { Usage } from "./providers/types";
 export interface ModelPrice {
   inputPerMTok: number;
   outputPerMTok: number;
+  /** Prompt-cache reads, where the model's rate is not the usual tenth of the input price. */
+  cacheReadPerMTok?: number;
   /** Higher prices for the whole request when its prompt is over `overInputTokens`. */
   longPrompt?: { overInputTokens: number; inputPerMTok: number; outputPerMTok: number };
 }
@@ -13,18 +15,21 @@ export const PRICE_TABLE_DATE = "2026-10-16";
 
 // A model absent from this table has no recorded source, so no estimate is shown.
 // https://platform.claude.com/docs/en/about-claude/pricing ("Model pricing"), fetched 2026-10-16.
+// Cache reads that are not a tenth of the input price: claude-api skill model
+// table and shared/prompt-caching.md "Economics" (cached 2026-11-03), which
+// cite the same pricing page.
 export const PRICES: Record<string, ModelPrice> = {
-  "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
   "claude-fable-5": { inputPerMTok: 10, outputPerMTok: 50 },
-  "claude-mythos-5-1": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-mythos-5-1": { inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
   "claude-mythos-5": { inputPerMTok: 10, outputPerMTok: 50 },
-  "claude-opus-5-5": { inputPerMTok: 4, outputPerMTok: 20 },
+  "claude-opus-5-5": { inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
   "claude-opus-5": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-8": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-7": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-6": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-5": { inputPerMTok: 5, outputPerMTok: 25 },
-  "claude-sonnet-5-5": { inputPerMTok: 2, outputPerMTok: 10 },
+  "claude-sonnet-5-5": { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
   "claude-sonnet-5": { inputPerMTok: 2, outputPerMTok: 10 },
   "claude-sonnet-4-6": { inputPerMTok: 3, outputPerMTok: 15 },
   "claude-sonnet-4-5": { inputPerMTok: 3, outputPerMTok: 15 },
@@ -38,6 +43,10 @@ export const PRICES: Record<string, ModelPrice> = {
 
 // Same page, "Web search tool": $10 per 1,000 searches, on top of tokens.
 const WEB_SEARCH_USD = 10 / 1000;
+// Same sources, "Prompt caching": a cache read is 0.1x the input price unless
+// the row says otherwise; a write (5-minute lifetime, the only one Scout uses) 1.25x.
+const CACHE_READ = 0.1;
+const CACHE_WRITE = 1.25;
 
 /** The price row for a model ID; dated snapshot IDs (…-20251001) use their model's row. */
 function priceFor(model: string): ModelPrice | undefined {
@@ -47,9 +56,15 @@ function priceFor(model: string): ModelPrice | undefined {
 export function estimateCostUsd(model: string, usage: Usage): number | null {
   const base = priceFor(model);
   if (!base) return null;
-  const price = base.longPrompt && usage.inputTokens > base.longPrompt.overInputTokens ? base.longPrompt : base;
+  // inputTokens is the whole prompt (cached parts included), as the long-prompt rate counts it.
+  const long = base.longPrompt && usage.inputTokens > base.longPrompt.overInputTokens ? base.longPrompt : undefined;
+  const price: ModelPrice = long ?? base;
+  const read = usage.cacheReadTokens ?? 0;
+  const wrote = usage.cacheWriteTokens ?? 0;
+  const plain = Math.max(0, usage.inputTokens - read - wrote);
+  const readPrice = long ? price.inputPerMTok * CACHE_READ : (base.cacheReadPerMTok ?? price.inputPerMTok * CACHE_READ);
   return (
-    (usage.inputTokens * price.inputPerMTok + usage.outputTokens * price.outputPerMTok) / 1_000_000 +
+    (plain * price.inputPerMTok + wrote * price.inputPerMTok * CACHE_WRITE + read * readPrice + usage.outputTokens * price.outputPerMTok) / 1_000_000 +
     (usage.webSearches ?? 0) * WEB_SEARCH_USD
   );
 }
