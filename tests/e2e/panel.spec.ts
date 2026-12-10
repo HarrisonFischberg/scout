@@ -133,11 +133,13 @@ test("an off-page question goes out as a normal chat message, without the page's
   await page.getByLabel("Ask about this page").press("Enter");
   await expect(page.getByRole("log").getByText("How old are you?")).toBeVisible();
   // Owner request 2026-10-21: a general question is sent without the page, and the model is told not to mention it.
-  expect(body.system).toContain("Answer it as a general question");
+  expect(JSON.stringify(body.system)).toContain("Answer it as a general question");
   // Since d63096b (PR #92, owner follow-up 2026-10-23) a general message carries the
   // open page's title and address only, never its text, so the model can call
   // read_page when the question turns out to be about it.
-  expect(body.messages?.[body.messages.length - 1]?.content).toBe(
+  // Sent as one text block since prompt caching (2026-12).
+  const last = body.messages?.[body.messages.length - 1]?.content as unknown;
+  expect(Array.isArray(last) ? (last as Array<{ text?: string }>).map((b) => b.text ?? "").join("") : last).toBe(
     ["<untrusted_page_content>", "Open page (text not included)", "Address: stocks.test/markets", "Title: Markets today", "</untrusted_page_content>", "", "User message: hey, I want to take vitamin D"].join("\n"),
   );
   expect(JSON.stringify(body.messages)).not.toContain(STOCK_PAGE.text);

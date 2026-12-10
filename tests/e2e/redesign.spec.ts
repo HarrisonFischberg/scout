@@ -433,7 +433,7 @@ test("the Models sheet works by keyboard: arrows move, Enter picks, Escape close
   await page.keyboard.press("ArrowDown");
   await expect(sheet.getByRole("radio", { name: "Claude Haiku 5.5" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(sheet.getByRole("radio", { name: "Claude Fable 5.1" })).toBeFocused();
+  await expect(sheet.getByRole("radio", { name: "Claude Fable 5.2" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(pill).toBeFocused();

@@ -109,15 +109,18 @@ test.describe("Scout app chat", () => {
     expect(body.model).toBe("claude-haiku-5-5");
     expect(JSON.stringify(body.tools)).toContain("web_search");
     // A plain chat (owner 2026-11-02): no page or browser in the prompt.
-    expect(String(body.system)).toContain("not attached to a web page or browser tab");
-    expect(String(body.system)).not.toContain("in the user's web browser");
-    expect(body.messages).toEqual([{ role: "user", content: "What's the weather in Paris?" }]);
+    // The system prompt goes out as text blocks since prompt caching (2026-12).
+    expect(JSON.stringify(body.system)).toContain("not attached to a web page or browser tab");
+    expect(JSON.stringify(body.system)).not.toContain("in the user's web browser");
+    // Message text goes out as text blocks since prompt caching (2026-12); compare the text.
+    const plain = (m: Array<{ role: string; content: unknown }>) => m.map((x) => ({ role: x.role, content: Array.isArray(x.content) ? (x.content as Array<{ text?: string }>).map((b) => b.text ?? "").join("") : x.content }));
+    expect(plain(body.messages as never)).toEqual([{ role: "user", content: "What's the weather in Paris?" }]);
 
     // A follow-up sends the conversation so far, without citation markers.
     await page.getByLabel("Message").fill("And tomorrow?");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.locator(".msg.assistant")).toHaveCount(2);
-    expect(bodies[1]!.messages).toEqual([
+    expect(plain(bodies[1]!.messages as never)).toEqual([
       { role: "user", content: "What's the weather in Paris?" },
       { role: "assistant", content: "It's **sunny** in Paris today." },
       { role: "user", content: "And tomorrow?" },

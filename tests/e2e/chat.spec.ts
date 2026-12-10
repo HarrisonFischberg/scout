@@ -247,7 +247,8 @@ test("a failed answer offers Try again, which asks again once", async ({ page })
   let calls = 0;
   await page.route("https://api.anthropic.com/**", async (r) => {
     calls += 1;
-    if (calls === 1) await r.fulfill({ status: 529, body: "{}" });
+    // A busy provider is retried twice on its own (2026-12), so the answer fails only after three busy replies.
+    if (calls <= 3) await r.fulfill({ status: 529, body: "{}" });
     else await r.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });
   });
   await page.getByLabel("Ask about this page").fill("How much is the widget?");
@@ -404,7 +405,8 @@ test("a pasted image shows as a thumbnail, can be removed, and goes to the provi
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => bodies.length).toBe(2);
   const second = JSON.parse(bodies[1]!) as { messages: Array<{ role: string; content: unknown }> };
-  expect(second.messages[0]!.content).toBe("What's in this image?\n\n[1 image was attached to this message.]");
+  // Text goes out as a text block since prompt caching (2026-12).
+  expect(second.messages[0]!.content).toEqual([{ type: "text", text: "What's in this image?\n\n[1 image was attached to this message.]" }]);
   expect(bodies[1]).not.toContain('"type":"image"');
 });
 
