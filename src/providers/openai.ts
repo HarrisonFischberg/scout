@@ -1,6 +1,7 @@
 import { ProviderError, errorDetail, errorFromStatus } from "./errors";
+import { withRetry } from "./retry";
 import { readSse } from "./sse";
-import type { ChatMessage, ChatRequest, ProviderClient, ProviderConfig, StreamEvent } from "./types";
+import type { ChatMessage, ChatRequest, ProviderClient, ProviderConfig, StreamEvent, Usage } from "./types";
 
 const DEFAULT_URL = "https://api.openai.com/v1/responses";
 
@@ -29,7 +30,12 @@ interface Call {
 export function createOpenAI(cfg: ProviderConfig): ProviderClient {
   return {
     id: "openai",
-    async *stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+    stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      return withRetry(() => attempt(req), { ...(req.signal ? { signal: req.signal } : {}), ...(cfg.sleep ? { sleep: cfg.sleep } : {}) });
+    },
+  };
+
+  async function* attempt(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         type: "function",
         name: t.name,
@@ -68,7 +74,7 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
       if (!res.body) throw new ProviderError("openai", "stream_error");
 
       const calls = new Map<string, Call>();
-      let usage = { inputTokens: 0, outputTokens: 0 };
+      let usage: Usage = { inputTokens: 0, outputTokens: 0 };
       for await (const raw of readSse(res.body)) {
         const ev = raw as Record<string, any>;
         switch (ev.type) {
@@ -125,10 +131,15 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
             break;
           }
           case "response.completed":
-            usage = {
-              inputTokens: ev.response?.usage?.input_tokens ?? 0,
-              outputTokens: ev.response?.usage?.output_tokens ?? 0,
-            };
+            {
+              // OpenAI caches long prompts on its own; input_tokens already counts the cached part.
+              const cached = Number(ev.response?.usage?.input_tokens_details?.cached_tokens) || 0;
+              usage = {
+                inputTokens: ev.response?.usage?.input_tokens ?? 0,
+                outputTokens: ev.response?.usage?.output_tokens ?? 0,
+                ...(cached ? { cacheReadTokens: cached } : {}),
+              };
+            }
             break;
           case "response.failed":
           case "error":
@@ -137,6 +148,5 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
       }
       yield { type: "usage", usage };
       yield { type: "done" };
-    },
-  };
+  }
 }

@@ -50,6 +50,20 @@ export async function withWorker(page: Page): Promise<void> {
     runtime.connect = ({ name }: { name: string }) => {
       const ends = [0, 1].map(() => ({ msg: [] as Fn[], disc: [] as Fn[] }));
       let alive = true;
+      // Deliveries in send order, as real ports do. One setTimeout per message
+      // is not enough: Chromium clamps nested timers to 4 ms, so a message sent
+      // from deep in a timer chain can arrive after a later one.
+      const inbox: Array<() => void> = [];
+      let draining = false;
+      const deliver = (f: () => void): void => {
+        inbox.push(f);
+        if (draining) return;
+        draining = true;
+        setTimeout(() => {
+          draining = false;
+          for (const g of inbox.splice(0)) g();
+        }, 0);
+      };
       const end = (i: number) => ({
         name,
         // The worker's end carries the panel as its sender.
@@ -63,16 +77,16 @@ export async function withWorker(page: Page): Promise<void> {
             logged.push({ name, type: env.type, payload: env.payload });
             sessionStorage.setItem("__scoutPortLog", JSON.stringify(logged));
           }
-          setTimeout(() => {
+          deliver(() => {
             if (alive) for (const f of ends[1 - i]!.msg) (f as (x: unknown) => void)(c);
-          }, 0);
+          });
         },
         disconnect() {
           if (!alive) return;
           alive = false;
-          setTimeout(() => {
+          deliver(() => {
             for (const f of ends[1 - i]!.disc) (f as () => void)();
-          }, 0);
+          });
         },
         onMessage: { addListener: (f: Fn) => ends[i]!.msg.push(f) },
         onDisconnect: { addListener: (f: Fn) => ends[i]!.disc.push(f) },

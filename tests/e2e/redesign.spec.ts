@@ -162,9 +162,13 @@ test("the conversation is saved and comes back when the popup reopens; New chat 
   await expect(log.getByText("How much is the widget?")).toBeVisible();
   await expect(log.getByText("The widget costs")).toBeVisible();
 
+  const tabState = () => page.evaluate(() => JSON.stringify((globalThis as unknown as { __fake: { data: { tabState?: unknown } } }).__fake.data.tabState));
+  const before = await tabState();
   await page.getByRole("button", { name: "New chat" }).click();
   await expect(log.getByText("How much is the widget?")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  // The new chat is saved in the background; a reload before that save lands shows the old chat, as closing the panel at that instant would.
+  await expect.poll(tabState).not.toBe(before);
   await page.reload();
   await expect(page.getByRole("log").getByText("How much is the widget?")).toHaveCount(0);
 });
@@ -407,7 +411,7 @@ test("the model pill opens the Models sheet: picking a model or effort saves it 
 
   // Close changes nothing.
   await pill.click();
-  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(pill).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => savedSettings(page)).toMatchObject({ model: "claude-opus-5-5", effort: "low" });
@@ -433,7 +437,7 @@ test("the Models sheet works by keyboard: arrows move, Enter picks, Escape close
   await page.keyboard.press("ArrowDown");
   await expect(sheet.getByRole("radio", { name: "Claude Haiku 5.5" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(sheet.getByRole("radio", { name: "Claude Fable 5.1" })).toBeFocused();
+  await expect(sheet.getByRole("radio", { name: "Claude Fable 5.2" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(pill).toBeFocused();

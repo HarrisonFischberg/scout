@@ -12,9 +12,11 @@ export type ServerStep =
   | { step: "results"; count?: number }
   | { step: "fetch"; detail?: string }
   | { step: "thinking" }
-  | { step: "writing" };
+  | { step: "writing" }
+  /** The provider was busy or unreachable and the request is tried again (src/providers/retry.ts). `detail` is for the debug log. */
+  | { step: "retry"; detail?: string };
 
-export const SERVER_STEPS: readonly ServerStep["step"][] = ["search", "results", "fetch", "thinking", "writing"];
+export const SERVER_STEPS: readonly ServerStep["step"][] = ["search", "results", "fetch", "thinking", "writing", "retry"];
 
 /** The latest step of an answer: one the server reported, a handoff, or a browser tool. */
 export type Step = ServerStep | { step: "handoff" } | { step: "tool"; name: string };
@@ -57,6 +59,8 @@ export function stepText(s: Step, ctx: StepContext): string {
       return "Thinking it through";
     case "writing":
       return ctx.summary ? "Writing your summary" : "Writing your answer";
+    case "retry":
+      return "The AI service is busy. Trying again…";
     case "handoff":
       // Apple's model couldn't answer; the key's model takes over (owner, 2026-10-27).
       return "Looking deeper";

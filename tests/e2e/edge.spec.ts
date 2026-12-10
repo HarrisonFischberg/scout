@@ -116,6 +116,30 @@ async function tabThere(page: Page, at: { x: number; y: number }): Promise<boole
   return page.evaluate(({ x, y }) => (document.elementFromPoint(x, y) as HTMLElement | null)?.getAttribute("style")?.includes("2147483647") === true, at);
 }
 
+/**
+ * Waits until a script scroll has reached the screen. WebKit scrolls on another thread, and
+ * a touch or pointer press that lands before that thread catches up is hit-tested against
+ * the old position, as a tap on a still-moving page is on a real iPhone (first CI runs on
+ * macOS, 2026-12-10: the tap after scrollTo was lost about one run in two).
+ */
+async function scrollSettled(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let last = -1;
+        let same = 0;
+        const tick = (): void => {
+          same = window.scrollY === last ? same + 1 : 0;
+          last = window.scrollY;
+          if (same >= 5) done();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  await page.waitForTimeout(150);
+}
+
 const panelOpens = async (page: Page) => (await fake(page)).panelOpens;
 /** Frames the extension put in the page: there must be none. */
 const extensionFrames = (page: Page) => page.frames().filter((f) => f !== page.mainFrame()).length;
@@ -177,14 +201,17 @@ test("dragging moves the tab to the other side and remembers where it was droppe
   await expect.poll(() => panelOpens(page)).toBe(1);
 });
 
-test("arrow keys move a focused tab without dragging", async ({ page }) => {
+test("arrow keys move a focused tab without dragging", async ({ page, browserName }) => {
+  // Engine difference: WebKit (Safari) reaches buttons and links with Option+Tab;
+  // Chromium reaches them with plain Tab and ignores Alt+Tab. Same check on each.
+  const optionTab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   await openPage(page, { on: true, side: "right", y: 0.45 });
   const at = await tabPoint(page);
   await expect.poll(() => tabThere(page, at)).toBe(true);
   // Option-Tab reaches buttons and links in Safari (Tab alone only reaches fields).
   // The tab is last in the document, after the fixture's three links.
   const onTab = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.getAttribute("style")?.includes("2147483647") === true);
-  for (let i = 0; i < 5 && !(await onTab()); i++) await page.keyboard.press("Alt+Tab");
+  for (let i = 0; i < 5 && !(await onTab()); i++) await page.keyboard.press(optionTab);
   expect(await onTab()).toBe(true);
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");
@@ -341,6 +368,11 @@ test.describe("iPhone", () => {
       const spacer = document.createElement("div");
       spacer.style.height = "4000px";
       document.body.appendChild(spacer);
+      // An iPhone has no scrollbar that takes room or touches. A Mac without a trackpad
+      // (the CI runner) draws a classic one over the right edge, where the tab sits.
+      const bare = document.createElement("style");
+      bare.textContent = "html { scrollbar-width: none; } ::-webkit-scrollbar { display: none; }";
+      document.head.appendChild(bare);
     });
 
   test("the tab is not in the top layer and adds nothing fixed across the screen or along its bottom edge", async ({ page }) => {
@@ -378,8 +410,10 @@ test.describe("iPhone", () => {
     expect(await tabThere(page, { x: Math.round(vp.width / 2), y })).toBe(false);
 
     // One tap opens Scout.
+    await scrollSettled(page);
+    const bar = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
     await page.touchscreen.tap(vp.width - 8, y);
-    await expect.poll(() => panelOpens(page)).toBe(1);
+    await expect.poll(() => panelOpens(page), "one tap opens Scout (scrollbar width " + bar + "px)").toBe(1);
   });
 
   test("dragging after a scroll drops the tab where the finger lets go", async ({ page }) => {
@@ -389,6 +423,7 @@ test.describe("iPhone", () => {
     const vp = page.viewportSize() ?? { width: 390, height: 664 };
     const from = await tabPoint(page);
     await expect.poll(() => tabThere(page, from)).toBe(true);
+    await scrollSettled(page);
     // A pointer drag (Playwright's touchscreen has no drag).
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();

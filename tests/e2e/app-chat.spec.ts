@@ -109,15 +109,18 @@ test.describe("Scout app chat", () => {
     expect(body.model).toBe("claude-haiku-5-5");
     expect(JSON.stringify(body.tools)).toContain("web_search");
     // A plain chat (owner 2026-11-02): no page or browser in the prompt.
-    expect(String(body.system)).toContain("not attached to a web page or browser tab");
-    expect(String(body.system)).not.toContain("in the user's web browser");
-    expect(body.messages).toEqual([{ role: "user", content: "What's the weather in Paris?" }]);
+    // The system prompt goes out as text blocks since prompt caching (2026-12).
+    expect(JSON.stringify(body.system)).toContain("not attached to a web page or browser tab");
+    expect(JSON.stringify(body.system)).not.toContain("in the user's web browser");
+    // Message text goes out as text blocks since prompt caching (2026-12); compare the text.
+    const plain = (m: Array<{ role: string; content: unknown }>) => m.map((x) => ({ role: x.role, content: Array.isArray(x.content) ? (x.content as Array<{ text?: string }>).map((b) => b.text ?? "").join("") : x.content }));
+    expect(plain(body.messages as never)).toEqual([{ role: "user", content: "What's the weather in Paris?" }]);
 
     // A follow-up sends the conversation so far, without citation markers.
     await page.getByLabel("Message").fill("And tomorrow?");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.locator(".msg.assistant")).toHaveCount(2);
-    expect(bodies[1]!.messages).toEqual([
+    expect(plain(bodies[1]!.messages as never)).toEqual([
       { role: "user", content: "What's the weather in Paris?" },
       { role: "assistant", content: "It's **sunny** in Paris today." },
       { role: "user", content: "And tomorrow?" },
@@ -136,7 +139,7 @@ test.describe("Scout app chat", () => {
     await page.reload();
     await page.getByRole("button", { name: "Chats" }).click();
     await expect(page.getByRole("dialog", { name: "Chats" }).locator(".open")).toHaveCount(1);
-    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close" }).click();
+    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close", exact: true }).click();
     await page.getByLabel("Message").fill("Hi again");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.locator(".msg.assistant")).toHaveCount(1);
@@ -160,7 +163,7 @@ test.describe("Scout app chat", () => {
     await expect(list.locator(".open")).toHaveCount(0);
     await list.getByRole("button", { name: "Undo" }).click();
     await expect(list.locator(".open")).toHaveCount(1);
-    await list.getByRole("button", { name: "Close" }).click();
+    await list.getByRole("button", { name: "Close", exact: true }).click();
 
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
@@ -204,7 +207,7 @@ test.describe("Scout app chat", () => {
     await settings.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-5-5");
     await settings.getByRole("button", { name: "Safari setup" }).click();
     expect(await page.evaluate(() => (window as unknown as { __setupOpened?: boolean }).__setupOpened)).toBe(true);
-    await settings.getByRole("button", { name: "Close" }).click();
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByLabel("Message").fill("hi");
     await page.getByRole("button", { name: "Send" }).click();
     await page.getByRole("button", { name: "Agree and send" }).click();
@@ -224,7 +227,7 @@ test.describe("Scout app chat", () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __keychain: Record<string, string> }).__keychain.look)).toBe("nightops");
     // The API key is untouched by the look.
     expect(await page.evaluate(() => (window as unknown as { __keychain: Record<string, string> }).__keychain.anthropic)).toBe("sk-ant-test-synthetic-key-0000000000");
-    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should Scout do?" })).toBeVisible();
   });
 

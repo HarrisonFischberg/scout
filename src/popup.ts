@@ -30,7 +30,7 @@ import { fromWire } from "./server/protocol";
 import type { ToolDecision, ToolResult } from "./tools/host";
 import { ALL_SITES, PAGE_BUTTON_KEY, pageButtonOffered, parsePageButton, platformOs, reachText, type PageButton } from "./panel/edge";
 import { DraftSaver, loadDraft, saveDraft } from "./panel/draft";
-import { conversationForTab, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
+import { conversationForTab, newConversationId, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
 import { summarizeChats, whenText } from "./chat/list";
 import { Consent, ensureConsent, gatedFetch } from "./settings/consent";
 import { createProvider, textOf, type ChatMessage, type Effort, type ProviderClient, type Usage } from "./providers";
@@ -1719,6 +1719,8 @@ async function main(): Promise<void> {
     if (m.status === "complete" || m.status === "error") finalize(w.message_id);
     else if (w.event.kind === "text" || w.event.kind === "citation" || w.event.kind === "tool_done" || w.event.kind === "handoff" || w.event.kind === "step" || w.event.kind === "tool_request") {
       if (w.event.kind === "handoff") trace("apple:handoff");
+      // A busy provider tried again (src/providers/retry.ts): status and wait only.
+      if (w.event.kind === "step" && w.event.step.step === "retry") trace("model:retry " + (w.event.step.detail ?? ""));
       renderView(w.message_id);
     }
   }
@@ -2370,7 +2372,12 @@ async function main(): Promise<void> {
         showConfirm({ prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
         break;
       case "done": {
-        const usage: Usage = { inputTokens: Number(p.input_tokens ?? 0), outputTokens: Number(p.output_tokens ?? 0) };
+        const usage: Usage = {
+          inputTokens: Number(p.input_tokens ?? 0),
+          outputTokens: Number(p.output_tokens ?? 0),
+          ...(p.cache_read_tokens ? { cacheReadTokens: Number(p.cache_read_tokens) } : {}),
+          ...(p.cache_write_tokens ? { cacheWriteTokens: Number(p.cache_write_tokens) } : {}),
+        };
         task.resolve({ status: String(p.status ?? "error"), summary: String(p.summary ?? ""), usage });
         break;
       }
@@ -3200,17 +3207,19 @@ async function main(): Promise<void> {
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button";
-      let icon: HTMLElement = letterTile();
+      // The letter tile shows first; the store's icon takes its place only once it has loaded
+      // with a picture. WebKit fires neither load nor error for some empty icons, so a
+      // swap-on-error would leave a blank square.
+      const icon = letterTile();
       if (iconUrl) {
         const img = document.createElement("img");
         img.className = "site-icon";
         img.alt = "";
+        img.setAttribute("aria-hidden", "true");
         img.referrerPolicy = "no-referrer";
+        img.addEventListener("load", () => void (img.naturalWidth > 0 && icon.replaceWith(img)), { once: true });
         img.src = iconUrl;
-        img.addEventListener("error", () => img.replaceWith(letterTile()), { once: true });
-        icon = img;
       }
-      icon.setAttribute("aria-hidden", "true");
       b.append(icon, s.label);
       b.addEventListener("click", () => void ask(s.prompt));
       li.appendChild(b);
@@ -3258,9 +3267,10 @@ async function main(): Promise<void> {
     if (couponRun) sendCouponAway(conv, couponRun.ask ? "ask" : "running");
     clearThread();
     if (storage) {
-      void startNewConversation(storage, tab.id, Date.now(), tab.incognito)
-        .then((next) => (conv = next))
-        .catch(() => undefined);
+      // The new chat's id is set at once, so a question sent before the save lands goes to the new chat, not the old one.
+      const now = Date.now();
+      conv = newConversationId(now);
+      void reopenConversation(storage, tab.id, conv, now, tab.incognito).catch(() => undefined);
     }
     status.textContent = session ? "New chat." : status.textContent;
     trace("conversation:new");

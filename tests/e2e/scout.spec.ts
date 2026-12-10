@@ -74,6 +74,8 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
         e1: { x: 10, y: 20, name: "Name", role: "textbox", tag: "input", type: "text", inForm: true },
         e2: { x: 30, y: 40, name: "Place order", role: "button", tag: "button", inForm: true },
         e3: { x: 50, y: 60, name: "Apply", role: "button", tag: "button" },
+        // A "send" action: a kind that "Always allow on this site" still covers (src/permissions/gate.ts).
+        e4: { x: 70, y: 80, name: "Send message", role: "button", tag: "button" },
       };
       const snapshot = {
         url: tab.url,
@@ -256,7 +258,9 @@ test("every sensitive action asks first, even when the server marks it pre-appro
   await expect(card).toContainText("places an order");
   await expect(card).toContainText("The model marked this as approved; Scout asks you anyway.");
   await expect(card.getByRole("button", { name: "Deny" })).toBeFocused();
-  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeVisible();
+  // Payments are asked every time: no "Always allow on this site" (owner decision 2026-10-24, d37ae88; ASK_EVERY_TIME in src/permissions/gate.ts).
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
   const f = await fake(page);
   expect(f.rec.some((r) => r.what === "overlay:state" && (r.detail as { state: string }).state === "waiting")).toBe(true);
   await card.getByRole("button", { name: "Deny" }).click();
@@ -266,18 +270,42 @@ test("every sensitive action asks first, even when the server marks it pre-appro
   expect(await acts(page)).toEqual([]);
 });
 
-test("Allow once performs the action; Always allow on this site is remembered, listed in Settings, and revocable", async ({ page }) => {
-  await openPopup(page, [act([{ type: "click", target: { ref: "e2" } }]), act([{ type: "click", target: { ref: "e2" } }]), act([{ type: "fill_field", target: { ref: "e1" }, value: "x" }]), finish("Ordered.")]);
+// Since d37ae88 (owner decision 2026-10-24) a payment is asked every time and
+// never offered "Always allow"; that is checked here with "Place order", and
+// Always allow with "Send message", a kind it still covers.
+test("Allow once performs the action and a payment asks every time; Always allow on this site is remembered, listed in Settings, and revocable", async ({ page }) => {
+  await openPopup(page, [
+    act([{ type: "click", target: { ref: "e2" } }]),
+    act([{ type: "click", target: { ref: "e2" } }]),
+    act([{ type: "click", target: { ref: "e4" } }]),
+    act([{ type: "click", target: { ref: "e4" } }]),
+    act([{ type: "fill_field", target: { ref: "e1" }, value: "x" }]),
+    finish("Ordered."),
+  ]);
   await startTask(page, "Buy it");
   const card = confirmCard(page);
+  // The first order click: Allow once, the only way to allow a payment.
+  await expect(card).toContainText("click “Place order” on shop.test");
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(() => acts(page)).toEqual(["click"]);
+  // The second order click is asked again.
   await expect(card).toBeVisible();
+  await expect(card).toContainText("click “Place order” on shop.test");
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(() => acts(page)).toEqual(["click", "click"]);
+  // Sending can be always allowed on this site.
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("click “Send message” on shop.test");
   await card.getByRole("button", { name: "Always allow on this site" }).click();
   await expect(page.getByRole("log", { name: "Conversation" }).getByText("Ordered.")).toBeVisible();
-  // Asked once; the second order click ran without a question.
-  expect(await acts(page)).toEqual(["click", "click", "fill_field"]);
+  // Asked once for sending; the second send ran without a question.
+  expect(await acts(page)).toEqual(["click", "click", "click", "click", "fill_field"]);
   await page.getByRole("button", { name: "Settings" }).click();
   const allowed = page.getByRole("list", { name: "Always allowed sites" });
-  await expect(allowed).toContainText("shop.test: purchases and payments");
+  await expect(allowed).toContainText("shop.test: sending and posting");
+  await expect(allowed).not.toContainText("purchases and payments");
   await expect(page.getByRole("checkbox", { name: /Ask before submitting, buying/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Ask before submitting, buying/ })).toBeDisabled();
   await allowed.getByRole("button", { name: "Ask again before sensitive actions on shop.test" }).click();
@@ -316,7 +344,12 @@ test("the Scout server can ask for a task mid-answer (run_task): the task runs a
   await openPopup(page, [toolTurn("run_task", { goal: "Apply the code" }, "I will do that. "), act([{ type: "click", target: { ref: "e3" } }]), finish("Code applied."), textTurn("Done: the code is applied.")]);
   await page.getByLabel("Ask about this page").fill("Apply my code for me");
   await page.getByRole("button", { name: "Send" }).click();
-  // No per-task question: the task card appears as soon as the model asks for it.
+  // A task the chat asks for needs the user's yes first (security audit, e507e1e,
+  // 2026-10-29); tasks the user starts in Scout mode still start at once.
+  const ask = page.getByRole("alertdialog", { name: "Start a Scout mode task?" });
+  await expect(ask).toContainText("Apply the code");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await ask.getByRole("button", { name: "Start task" }).click();
   await expect(traceHead(page)).toContainText("Working");
   await expect(taskLog(page)).toContainText("Did: click “Apply”");
   await expect(page.getByRole("log", { name: "Conversation" }).locator(".msg.assistant").last()).toContainText("Done: the code is applied.");

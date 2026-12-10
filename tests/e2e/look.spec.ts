@@ -214,7 +214,7 @@ test.describe("Reduce Motion", () => {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Change model" }).click();
       expect(await animated(page, "#model-menu")).toBe("none");
-      await page.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByRole("button", { name: "Chats", exact: true }).click();
       expect(await animated(page, "#chats")).toBe("none");
       const moving = await page.evaluate(() =>

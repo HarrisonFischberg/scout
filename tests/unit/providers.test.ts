@@ -101,7 +101,8 @@ describe("openai adapter", () => {
 });
 
 describe.each(["anthropic", "openai"] as const)("%s error mapping", (id) => {
-  const run = (f: FetchLike) => collect(createProvider(id, { apiKey: "k", fetch: f }).stream(req));
+  // Retries (src/providers/retry.ts) wait without delay here; the error that ends the stream is the same.
+  const run = (f: FetchLike) => collect(createProvider(id, { apiKey: "k", fetch: f, sleep: async () => {} }).stream(req));
 
   it.each([
     [401, "auth_invalid"],
@@ -353,7 +354,7 @@ describe("rejected requests carry the provider's reason", () => {
 
   it("a 429 or 500 keeps its plain message", async () => {
     const f: FetchLike = async () => new Response(JSON.stringify({ error: { message: "Overloaded" } }), { status: 529 });
-    const err = await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream(search)).catch((e) => e);
+    const err = await collect(createProvider("anthropic", { apiKey: "k", fetch: f, sleep: async () => {} }).stream(search)).catch((e) => e);
     expect(err.userMessage).toBe("The provider is having problems. Try again shortly.");
   });
 });
@@ -413,7 +414,8 @@ describe("paused server-tool turns (pause_turn)", () => {
     const second = bodies[1]!;
     expect(second.container).toBe("cntr_1");
     expect(second.messages).toHaveLength(2);
-    expect(second.messages[0]).toEqual({ role: "user", content: "find codes" });
+    // Sent as a text block (prompt caching sends every message as blocks, so marking one never changes its bytes).
+    expect(second.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "find codes" }] });
     expect(second.messages[1]).toEqual({
       role: "assistant",
       content: [
@@ -453,5 +455,136 @@ describe("paused server-tool turns (pause_turn)", () => {
     };
     await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ ...search, signal: ac.signal }));
     expect(calls).toBe(1);
+  });
+});
+
+// Prompt caching (claude-api skill, shared/prompt-caching.md): tools + system,
+// the conversation before the newest message, and the newest message by
+// top-level automatic caching. At most 4 breakpoints per request.
+describe("anthropic prompt caching", () => {
+  const capture = (): { bodies: Array<Record<string, any>>; f: FetchLike } => {
+    const bodies: Array<Record<string, any>> = [];
+    return {
+      bodies,
+      f: async (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return sse([{ type: "message_stop" }]);
+      },
+    };
+  };
+  const marks = (body: Record<string, any>): number =>
+    (Array.isArray(body.system) ? body.system.filter((b: any) => b.cache_control).length : 0) +
+    body.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((b: any) => b.cache_control).length +
+    (body.cache_control ? 1 : 0);
+  const convo = {
+    model: "m",
+    system: "You are Scout.",
+    maxTokens: 64,
+    tools: [{ name: "click", description: "click ref", parameters: { type: "object" } }],
+    messages: [
+      { role: "user" as const, content: "first question" },
+      { role: "assistant" as const, content: "first answer" },
+      { role: "user" as const, content: [{ type: "text" as const, text: "<untrusted_page_content>…</untrusted_page_content>" }, { type: "image" as const, mediaType: "image/png" as const, data: "AAAA" }] },
+    ],
+  };
+
+  it("marks the system prompt, the conversation before the newest message, and the newest message", async () => {
+    const { bodies, f } = capture();
+    await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream(convo));
+    const body = bodies[0]!;
+    expect(body.system).toEqual([{ type: "text", text: "You are Scout.", cache_control: { type: "ephemeral" } }]);
+    // Top-level automatic caching: the API puts it on the last cacheable block (the newest message).
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
+    expect(body.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "first question" }] });
+    expect(body.messages[1]).toEqual({ role: "assistant", content: [{ type: "text", text: "first answer", cache_control: { type: "ephemeral" } }] });
+    // The newest message itself carries no explicit mark (the automatic one covers it).
+    expect(body.messages[2].content.some((b: any) => b.cache_control)).toBe(false);
+    // Tools render before system, so the system mark caches them; the tool list is unchanged.
+    expect(body.tools).toEqual([{ name: "click", description: "click ref", input_schema: { type: "object" } }]);
+    expect(marks(body)).toBe(3);
+    expect(marks(body)).toBeLessThanOrEqual(4);
+  });
+
+  it("a follow-up sends the earlier conversation byte for byte, so it reads it from the cache", async () => {
+    const { bodies, f } = capture();
+    const p = createProvider("anthropic", { apiKey: "k", fetch: f });
+    const first = [{ role: "user" as const, content: "q1" }, { role: "assistant" as const, content: "a1" }, { role: "user" as const, content: "page + q2" }];
+    await collect(p.stream({ ...convo, messages: first }));
+    await collect(p.stream({ ...convo, messages: [...first.slice(0, 2), { role: "user", content: "q2" }, { role: "assistant", content: "a2" }, { role: "user", content: "page + q3" }] }));
+    const strip = (v: unknown): unknown => JSON.parse(JSON.stringify(v, (k, x) => (k === "cache_control" ? undefined : x)));
+    // Everything up to the first request's history mark comes again unchanged (markers aside, which are not part of the cache key).
+    expect(strip(bodies[1]!.system)).toEqual(strip(bodies[0]!.system));
+    expect(strip(bodies[1]!.tools)).toEqual(strip(bodies[0]!.tools));
+    expect(strip(bodies[1]!.messages.slice(0, 2))).toEqual(strip(bodies[0]!.messages.slice(0, 2)));
+    // And the new history mark sits on the latest answer.
+    expect(bodies[1]!.messages[3].content[0]).toEqual({ type: "text", text: "a2", cache_control: { type: "ephemeral" } });
+  });
+
+  it("a single message and no system: only the automatic breakpoint", async () => {
+    const { bodies, f } = capture();
+    await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ model: "m", maxTokens: 64, messages: [{ role: "user", content: "hi" }] }));
+    expect(bodies[0]!.system).toBeUndefined();
+    expect(bodies[0]!.cache_control).toEqual({ type: "ephemeral" });
+    expect(marks(bodies[0]!)).toBe(1);
+  });
+
+  it("keeps the same breakpoints when it resumes a paused server-tool turn", async () => {
+    const bodies: Array<Record<string, any>> = [];
+    let n = 0;
+    const f: FetchLike = async (_u, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return sse(
+        n++ === 0
+          ? [
+              { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+              { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+              { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Looking" } },
+              { type: "content_block_stop", index: 0 },
+              { type: "message_delta", delta: { stop_reason: "pause_turn" }, usage: { output_tokens: 2 } },
+            ]
+          : [{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } }],
+      );
+    };
+    await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ ...convo, webSearch: true }));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.messages.slice(0, 3)).toEqual(bodies[0]!.messages);
+    expect(bodies[1]!.messages[3]).toEqual({ role: "assistant", content: [{ type: "text", text: "Looking" }] });
+    expect(marks(bodies[1]!)).toBe(3);
+  });
+
+  it("sends no cache markers when the request opts out (one-shot and parallel requests)", async () => {
+    const { bodies, f } = capture();
+    await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ ...convo, cache: false }));
+    const body = bodies[0]!;
+    expect(body.cache_control).toBeUndefined();
+    expect(body.system).toBe("You are Scout.");
+    expect(body.messages[0]).toEqual({ role: "user", content: "first question" });
+    expect(JSON.stringify(body)).not.toContain("cache_control");
+  });
+
+  it("counts cache reads and writes in the prompt and reports them apart, across resumed rounds", async () => {
+    let n = 0;
+    const f: FetchLike = async () =>
+      sse(
+        n++ === 0
+          ? [
+              { type: "message_start", message: { usage: { input_tokens: 40, cache_creation_input_tokens: 2000, cache_read_input_tokens: 0, output_tokens: 1 } } },
+              { type: "message_delta", delta: { stop_reason: "pause_turn" }, usage: { output_tokens: 10 } },
+            ]
+          : [
+              { type: "message_start", message: { usage: { input_tokens: 30, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, output_tokens: 1 } } },
+              { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 20 } },
+            ],
+      );
+    const ev = await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ ...convo, webSearch: true }));
+    expect(ev).toContainEqual({ type: "usage", usage: { inputTokens: 4170, outputTokens: 30, cacheReadTokens: 2000, cacheWriteTokens: 2100 } });
+  });
+});
+
+describe("openai cached tokens", () => {
+  it("reports the cached part of the prompt, which input_tokens already includes", async () => {
+    const f: FetchLike = async () => sse([{ type: "response.completed", response: { usage: { input_tokens: 3000, input_tokens_details: { cached_tokens: 2048 }, output_tokens: 7 } } }]);
+    const ev = await collect(createProvider("openai", { apiKey: "k", fetch: f }).stream(req));
+    expect(ev).toContainEqual({ type: "usage", usage: { inputTokens: 3000, outputTokens: 7, cacheReadTokens: 2048 } });
   });
 });

@@ -122,7 +122,7 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
   ]);
 });
 
-test("an off-page question goes out as a normal chat message, without the page", async ({ page }) => {
+test("an off-page question goes out as a normal chat message, without the page's text", async ({ page }) => {
   let body: { system?: string; messages?: Array<{ content: string }> } = {};
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     body = JSON.parse(r.request().postData() ?? "{}");
@@ -133,9 +133,16 @@ test("an off-page question goes out as a normal chat message, without the page",
   await page.getByLabel("Ask about this page").press("Enter");
   await expect(page.getByRole("log").getByText("How old are you?")).toBeVisible();
   // Owner request 2026-10-21: a general question is sent without the page, and the model is told not to mention it.
-  expect(body.system).toContain("Answer it as a general question");
-  expect(body.messages?.[body.messages.length - 1]?.content).toBe("hey, I want to take vitamin D");
-  expect(JSON.stringify(body.messages)).not.toContain("untrusted_page_content");
+  expect(JSON.stringify(body.system)).toContain("Answer it as a general question");
+  // Since d63096b (PR #92, owner follow-up 2026-10-23) a general message carries the
+  // open page's title and address only, never its text, so the model can call
+  // read_page when the question turns out to be about it.
+  // Sent as one text block since prompt caching (2026-12).
+  const last = body.messages?.[body.messages.length - 1]?.content as unknown;
+  expect(Array.isArray(last) ? (last as Array<{ text?: string }>).map((b) => b.text ?? "").join("") : last).toBe(
+    ["<untrusted_page_content>", "Open page (text not included)", "Address: stocks.test/markets", "Title: Markets today", "</untrusted_page_content>", "", "User message: hey, I want to take vitamin D"].join("\n"),
+  );
+  expect(JSON.stringify(body.messages)).not.toContain(STOCK_PAGE.text);
 });
 
 test("the panel works in Private Browsing like in any other tab, and marks the chat as private", async ({ page }) => {
@@ -231,9 +238,9 @@ test("the chats menu lists earlier chats, opens one, deletes one, and keeps priv
 test("opening the panel reads the saved keys in one parallel round, not one after another", async ({ page }) => {
   await page.addInitScript(() => {
     const g = globalThis as unknown as Record<string, unknown>;
-    const reads: Array<{ start: number; end?: number }> = [];
+    const reads: Array<{ account: string; start: number; end?: number }> = [];
     g.__keyReads = reads;
-    let real: { runtime: { sendNativeMessage: (app: string, m: { type: string }) => Promise<unknown> } } | undefined;
+    let real: { runtime: { sendNativeMessage: (app: string, m: { type: string; account?: string }) => Promise<unknown> } } | undefined;
     Object.defineProperty(g, "browser", {
       configurable: true,
       get: () => real,
@@ -243,7 +250,7 @@ test("opening the panel reads the saved keys in one parallel round, not one afte
         const send = v.runtime.sendNativeMessage;
         v.runtime.sendNativeMessage = async (app, m) => {
           if (m.type !== "keychain.get") return send(app, m);
-          const r: { start: number; end?: number } = { start: performance.now() };
+          const r: { account: string; start: number; end?: number } = { account: String(m.account), start: performance.now() };
           reads.push(r);
           await new Promise((res) => setTimeout(res, 400));
           r.end = performance.now();
@@ -254,8 +261,11 @@ test("opening the panel reads the saved keys in one parallel round, not one afte
   });
   await openPanel(page, { id: 1 });
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
-  const reads = await page.evaluate(() => (globalThis as unknown as { __keyReads: Array<{ start: number; end?: number }> }).__keyReads);
-  expect(reads).toHaveLength(2);
+  const all = await page.evaluate(() => (globalThis as unknown as { __keyReads: Array<{ account: string; start: number; end?: number }> }).__keyReads);
+  // The Keychain also holds the look shared with the Scout app (account "look",
+  // 3c9d271, owner request 2026-11-02): not a key, so not counted here.
+  const reads = all.filter((r) => r.account !== "look");
+  expect(reads.map((r) => r.account).sort()).toEqual(["anthropic", "openai"]);
   // Both started before either finished.
   const firstEnd = Math.min(...reads.map((r) => r.end ?? Infinity));
   expect(reads.every((r) => r.start < firstEnd)).toBe(true);

@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- Synthetic checkout for replaying owner report 2026-11-22 (an order where an earlier code stuck: its
+     remove control does nothing). The test fills the double-brace slots below: the store's own discount
+     line for each applied code, one "Remove CODE" button each, the store's message and the amounts. -->
+<html><head><title>Checkout</title></head>
+<body>
+<h1>Checkout</h1>
+<input name="discount" aria-label="Discount code">
+<button type="button">Apply</button>
+{{REMOVES}}
+<p>{{MESSAGE}}</p>
+<p>Subtotal {{SUBTOTAL}}</p>
+{{DISCOUNTS}}
+<p>Total {{TOTAL}}</p>
+<button type="button">Place order</button>
+</body></html>

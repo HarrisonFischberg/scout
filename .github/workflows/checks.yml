@@ -19,3 +19,36 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run check:release
+  # Browser tests (tests/e2e) against the local fixture and mock servers only:
+  # no API keys, no network calls to providers. WebKit is the default project;
+  # Chromium runs through E2E_BROWSER=chromium (playwright.config.ts).
+  e2e:
+    # WebKit runs on macOS: Scout is a Safari extension first, and Linux WebKit
+    # differs from it (wheel scrolling, sub-pixel layout, image error events).
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: webkit
+            os: macos-latest
+          - browser: chromium
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run build
+      - run: npx playwright test --trace off
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results-${{ matrix.browser }}
+          path: test-results/
+          if-no-files-found: ignore

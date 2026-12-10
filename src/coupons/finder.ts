@@ -1,7 +1,7 @@
 // Coupon finder: test the codes found online one at a time against the real
 // cart, keep the best, and apply it. It never pays or places an order; it opens
 // the store's Checkout page itself only when the coupon box is only there
-// (goToCheckout). The try loop is
+// (goToCheckout), or to confirm a cart's winner there (confirm.ts). The try loop is
 // plain code, not model-driven, so page content cannot steer it. It tests the
 // codes it is given in order: remembered and found codes first, guesses
 // (guesses.ts, owner decision 2026-10-19) only after the search ended.
@@ -111,7 +111,34 @@ export interface CouponOutcome {
   untested: number;
   /** True when the user asked for more codes and none could be found. */
   exhausted?: boolean;
+  /** What checkout showed after the winner was applied on the cart (src/coupons/confirm.ts); absent when checkout was not tried. */
+  checkout?: CheckoutCheck;
   message: string;
+}
+
+/**
+ * The winner, read again at checkout (coupon plan step 9: "a code can pass the
+ * cart and fail at checkout"). Codes and amounts only, never page text, except
+ * the store's own refusal words, which are shown to the user.
+ */
+export interface CheckoutCheck {
+  /**
+   * confirmed: the winner's discount shows at checkout. reapplied: it was not
+   * on the order, and the checkout's coupon box took it. replaced: the
+   * checkout refused it and took the next best. refused: it took none.
+   * missing: the code was not on the order and could not be put on. unclear:
+   * listed, but no discount could be read. not_checked: see `why`.
+   */
+  result: "confirmed" | "reapplied" | "replaced" | "refused" | "missing" | "unclear" | "not_checked";
+  why?: "sign_in" | "captcha" | "no_page" | "blocked" | "stopped" | "unreadable";
+  /** Codes the checkout did not take after they worked in the cart, in the order tried, with the store's words when it said any. */
+  refused: Array<{ code: string; message?: string }>;
+  /** The code on the order at checkout, where it came from, and what the checkout takes off with it (when read). */
+  code?: string;
+  origin?: CandidateOrigin;
+  saving?: number;
+  /** The checkout's total before that code (replaced), for its percentage. */
+  baseline?: number;
 }
 
 /** Most codes one run tests, across all its searches. */
@@ -308,14 +335,18 @@ export function checkoutTarget(snap: Snapshot): SnapElement | null {
   return all.find((e) => /^\W*check\s*out\W*$/i.test(e.name.trim())) ?? all[0] ?? null;
 }
 
-export type CheckoutStep = { ok: true; url: string } | { ok: false; why: "no_control" | "refused" | "no_page" | "sign_in" | "captcha"; message: string };
+export type CheckoutStep = { ok: true; url: string } | { ok: false; why: "no_control" | "refused" | "no_page" | "sign_in" | "captcha" | "stopped"; message: string };
 
 /**
  * Presses the cart's Checkout control and waits for the checkout page (up to
  * `timeoutMs`). Nothing is typed. A checkout that asks for a password or a
  * CAPTCHA first is left for the user.
  */
-export async function goToCheckout(page: Pick<CouponPage, "snapshot" | "act">, from: Snapshot, opts: { timeoutMs?: number; pollMs?: number } = {}): Promise<CheckoutStep> {
+export async function goToCheckout(
+  page: Pick<CouponPage, "snapshot" | "act">,
+  from: Snapshot,
+  opts: { timeoutMs?: number; pollMs?: number; stopped?: () => boolean } = {},
+): Promise<CheckoutStep> {
   const target = checkoutTarget(from);
   if (!target) return { ok: false, why: "no_control", message: noBoxMessage(from) };
   // A press that navigates can lose its reply as the page unloads: the page itself says whether it worked.
@@ -324,6 +355,7 @@ export async function goToCheckout(page: Pick<CouponPage, "snapshot" | "act">, f
   const end = Date.now() + (opts.timeoutMs ?? 15_000);
   while (Date.now() < end) {
     await page.act({ type: "wait", ms: poll }).catch(() => null);
+    if (opts.stopped?.()) return { ok: false, why: "stopped", message: "Stopped." };
     const snap = await page.snapshot().catch(() => null);
     // A new address with something on it: still loading pages show neither text nor controls.
     if (!snap || snap.url === from.url || (snap.text.trim().length < 80 && snap.elements.length < 3)) continue;
@@ -1125,6 +1157,54 @@ export function whereFrom(attempts: CouponAttempt[]): string {
   return "Codes found online came from " + parts.join(", ") + ".";
 }
 
+const NOTHING_DONE = "Nothing was bought, and none of your details were filled in.";
+const CHECKOUT_WHY: Record<NonNullable<CheckoutCheck["why"]>, string> = {
+  sign_in: "the checkout page asks you to sign in first",
+  captcha: "the checkout page asked for a CAPTCHA",
+  no_page: "checkout didn't open",
+  blocked: "Scout isn't allowed on the checkout's site",
+  stopped: "you pressed Stop",
+  unreadable: "I couldn't read the checkout page",
+};
+
+/** "**WIN20** (the store said: “Already used.”) and **NEXT10**": codes the checkout did not take. */
+const notTaken = (list: CheckoutCheck["refused"]): string => {
+  const names = list.map((r) => "**" + r.code + "**" + (r.message ? " (the store said: “" + r.message + "”)" : ""));
+  return names.length <= 1 ? (names[0] ?? "") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+};
+
+/**
+ * What checkout showed for the cart's winner (coupon plan step 9), in place of
+ * "It's applied to your cart". "Confirmed" only when the checkout's own
+ * discount line for the code was read.
+ */
+function checkoutLine(c: CheckoutCheck, best: CouponAttempt, baseline: number, money: (v: number) => string): string {
+  switch (c.result) {
+    case "confirmed": {
+      const tested = lineDiscount(best, baseline) ?? best.saving ?? 0;
+      const differs = c.saving !== undefined && Math.abs(c.saving - tested) > Math.max(0.5, tested * 0.1);
+      return "I checked it at checkout and it's still applied." + (differs ? " The checkout shows **" + money(c.saving ?? 0) + "** off with it." : "") + " " + NOTHING_DONE;
+    }
+    case "reapplied":
+      return "At checkout it wasn't on the order, so I entered it in the checkout's coupon box and it's applied there now. " + NOTHING_DONE;
+    case "replaced": {
+      const base = c.baseline;
+      const off = c.saving !== undefined ? ": it takes off **" + money(c.saving) + "**" + (base ? " (" + percentOff(base, base - c.saving) + ")" : "") : "";
+      return "At checkout the store didn't take " + notTaken(c.refused) + ", so I applied **" + c.code + "** there instead" + off + ". " + NOTHING_DONE;
+    }
+    case "refused":
+      return "It worked in your cart, but at checkout the store didn't take " + notTaken(c.refused) + ", so no code is applied there. " + NOTHING_DONE;
+    case "missing":
+      return "It's applied to your cart, but at checkout it wasn't on the order and I couldn't apply it there, so enter **" + best.code + "** in the checkout's coupon box before you pay. " + NOTHING_DONE;
+    case "unclear":
+      return "It's applied to your cart. At checkout I saw **" + best.code + "** listed but couldn't read its discount there, so check it before you pay. " + NOTHING_DONE;
+    case "not_checked":
+      if (c.why === "stopped" && c.refused.length)
+        return "You pressed Stop while I was checking it at checkout, after the store didn't take " + notTaken(c.refused) + " there, so no code is confirmed at checkout. " + NOTHING_DONE;
+      return "It's applied to your cart, but I didn't check it at checkout: " + CHECKOUT_WHY[c.why ?? "no_page"] + ". " + NOTHING_DONE;
+  }
+}
+
 /**
  * Chat summary of a run: one to four sentences on what was done and what came
  * of it (owner, 2026-10-17). Each code's result stays in the Working card.
@@ -1169,13 +1249,19 @@ export function couponSummary(o: CouponOutcome, discovery?: DiscoveryInfo): stri
     }
     out.push(
       o.applied
-        ? discovery?.atCheckout
-          ? "It's applied on the checkout page. Nothing was bought, and none of your details were filled in."
-          : "It's applied to your cart, and I didn't go to checkout."
+        ? o.checkout
+          ? checkoutLine(o.checkout, o.best, o.baseline, money)
+          : discovery?.atCheckout
+            ? "It's applied on the checkout page. " + NOTHING_DONE
+            : "It's applied to your cart, and I didn't go to checkout."
         : "I couldn't re-apply it, so enter it yourself in the coupon box.",
     );
     if (o.best.conditions) out.push("Conditions seen with it: " + o.best.conditions + ".");
-    if (!o.best.combo && o.best.origin === "guess") out.push("It was a guess, not a code posted online.");
+    const swapped = o.applied && o.checkout?.result === "replaced" ? o.checkout : null;
+    if (swapped) {
+      if (swapped.origin === "guess") out.push("**" + swapped.code + "** was a guess, not a code posted online.");
+      else if (swapped.origin === "remembered") out.push("**" + swapped.code + "** worked on this store before.");
+    } else if (!o.best.combo && o.best.origin === "guess") out.push("It was a guess, not a code posted online.");
     else if (!o.best.combo && o.best.origin === "remembered") out.push("It worked on this store before.");
   } else if (o.status === "done" || o.status === "stopped") {
     out.push(
