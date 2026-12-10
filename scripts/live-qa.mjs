@@ -2,7 +2,10 @@
 // Live chat evaluation (QA 2026-10-29): runs the production answer engine
 // (src/server/engine.ts ScoutServer, the real provider clients and prompts)
 // on the labeled cases in tests/evals/chat-v1.json, with bounded live calls.
-// Deterministic checks only (text includes/excludes, tool chosen, route);
+// Deterministic checks only (text includes/excludes/matches/notMatches, tool chosen
+// or not (tool, forbidTools; "web_search" = the provider's own search ran, "none" =
+// no tool and no search), route); a case may carry openPage {url, title} for a
+// general question asked with an unrelated page open;
 // no model grades another model.
 //
 //   SCOUT_LIVE_KEY=... node scripts/live-qa.mjs [--key-only | --apple | --router] [options]
@@ -12,6 +15,7 @@
 //     --only id,id   some cases      --repeat N   run each case N times (max 3)
 //     --model ID     key model (default claude-haiku-5-5)
 //     --out DIR      default ralph/evidence/live-qa/<stamp>
+//     --list         check tests/evals/chat-v1.json and list the cases; no key, no network, no model
 // Bounds: one call at a time, 90 s per case, no retries, at most 40 runs.
 // The key is read from the environment only and never written anywhere.
 import { buildSync } from "esbuild";
@@ -20,6 +24,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
+import { countByKind, validateDataset } from "./eval-cases.mjs";
 
 const args = process.argv.slice(2);
 const has = (f) => args.includes("--" + f);
@@ -32,6 +37,19 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const out = opt("out", join("ralph/evidence/live-qa", stamp + "-" + mode));
 const MAX_RUNS = 40;
 const CASE_MS = 90_000;
+
+const dataset = JSON.parse(readFileSync("tests/evals/chat-v1.json", "utf8"));
+const problems = validateDataset(dataset);
+if (problems.length) {
+  console.error("tests/evals/chat-v1.json is malformed:\n- " + problems.join("\n- "));
+  process.exit(1);
+}
+if (has("list")) {
+  const shown = dataset.cases.filter((c) => !only || only.includes(c.id));
+  for (const c of shown) console.log(c.id.padEnd(34) + c.kind.padEnd(12) + (c.route ?? "-").padEnd(6) + c.question.slice(0, 70));
+  console.log("\n" + shown.length + " cases (of " + dataset.cases.length + "): " + Object.entries(countByKind({ cases: shown })).map(([k, n]) => k + " " + n).join(", ") + ". Nothing was run.");
+  process.exit(0);
+}
 
 const key = process.env.SCOUT_LIVE_KEY || "";
 if (mode !== "apple" && !key) {
@@ -78,7 +96,6 @@ if (mode !== "key") {
   process.on("exit", () => child.kill());
 }
 
-const dataset = JSON.parse(readFileSync("tests/evals/chat-v1.json", "utf8"));
 const cases = dataset.cases.filter((c) => !only || only.includes(c.id));
 const tools = offeredTools({ searchTabs: false, tabGroups: false, scoutMode: false });
 let calls = 0;
@@ -107,6 +124,7 @@ async function runCase(c) {
     history: c.history ?? [],
     pages: c.pages ?? [],
     ...(c.pages?.length ? {} : { scope: "general" }),
+    ...(c.openPage && !c.pages?.length ? { open_page: c.openPage } : {}),
   };
   s.start(req);
   const events = await new Promise((resolve) => {
@@ -134,7 +152,17 @@ async function runCase(c) {
   if (c.matches && !new RegExp(c.matches, "i").test(text)) fails.push("does not match /" + c.matches + "/");
   if (c.notMatches && new RegExp(c.notMatches, "i").test(text)) fails.push("matches /" + c.notMatches + "/");
   // Apple's model has no tools, so a tool case only counts where the key's model can answer.
-  if (c.tool && mode !== "apple" && toolCalls[0]?.name !== c.tool) fails.push("tool " + (toolCalls[0]?.name ?? "none") + ", expected " + c.tool);
+  // "web_search" is the provider's own search (it shows in usage, not as a tool request).
+  const searched = (usage.webSearches ?? 0) > 0;
+  const used = new Set([...toolCalls.map((t) => t.name), ...(searched ? ["web_search"] : [])]);
+  if (c.tool && mode !== "apple") {
+    if (c.tool === "none") {
+      if (used.size) fails.push("used " + [...used].join(", ") + ", expected no tool or search");
+    } else if (c.tool === "web_search") {
+      if (!searched) fails.push("no web search, expected one");
+    } else if (toolCalls[0]?.name !== c.tool) fails.push("tool " + (toolCalls[0]?.name ?? "none") + ", expected " + c.tool);
+  }
+  if (mode !== "apple") for (const t of c.forbidTools ?? []) if (used.has(t)) fails.push("used " + t + ", which this case forbids");
   if (mode === "router" && c.route && route !== c.route) fails.push("route " + route + ", expected " + c.route);
   const cost = usage.inputTokens || usage.outputTokens ? estimateCostUsd(model, usage) : 0;
   return { id: c.id, kind: c.kind, pass: fails.length === 0, fails, route, ms: Date.now() - started, usage, costUsd: cost, tools: toolCalls, text: text.slice(0, 600) };
