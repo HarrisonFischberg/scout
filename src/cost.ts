@@ -19,6 +19,9 @@ export const PRICE_TABLE_DATE = "2026-10-16";
 // table and shared/prompt-caching.md "Economics" (cached 2026-11-03), which
 // cite the same pricing page.
 export const PRICES: Record<string, ModelPrice> = {
+  // Fable / Mythos 5.2: claude-api skill model table (cached 2026-11-03), same pricing page.
+  "claude-fable-5-2": { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  "claude-mythos-5-2": { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
   "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
   "claude-fable-5": { inputPerMTok: 10, outputPerMTok: 50 },
   "claude-mythos-5-1": { inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },

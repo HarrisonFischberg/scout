@@ -15,6 +15,8 @@ describe("cost", () => {
     expect(estimateCostUsd("claude-opus-5-5", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(24);
     expect(estimateCostUsd("claude-opus-5", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(30);
     expect(estimateCostUsd("claude-fable-5-1", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(60);
+    expect(estimateCostUsd("claude-fable-5-2", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(48);
+    expect(estimateCostUsd("claude-mythos-5-2", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(48);
     expect(estimateCostUsd("claude-haiku-4-5", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(6);
   });
   it("uses a dated snapshot's model row", () => {
@@ -36,6 +38,9 @@ describe("cost", () => {
     expect(estimateCostUsd("claude-opus-5-5", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.2, 10);
     expect(estimateCostUsd("claude-sonnet-5-5", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.1, 10);
     expect(estimateCostUsd("claude-fable-5-1", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.25, 10);
+    // Fable 5.2: reads $0.20, 5-minute writes $10 (1.25 x $8).
+    expect(estimateCostUsd("claude-fable-5-2", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.2, 10);
+    expect(estimateCostUsd("claude-fable-5-2", { inputTokens: 1_000_000, outputTokens: 0, cacheWriteTokens: 1_000_000 })).toBeCloseTo(10, 10);
     // Writes stay 1.25x the input price.
     expect(estimateCostUsd("claude-opus-5-5", { inputTokens: 1_000_000, outputTokens: 0, cacheWriteTokens: 1_000_000 })).toBeCloseTo(5, 10);
   });

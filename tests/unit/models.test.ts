@@ -113,6 +113,12 @@ describe("model lists", () => {
     expect(noKey.source).toBe("builtin");
   });
 
+  it("offers the current Claude models without a key, Fable 5.2 included and 5.1 still selectable", () => {
+    const ids = BUILTIN_MODELS.anthropic.map((m) => m.id);
+    expect(ids).toEqual(["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-1"]);
+    expect(BUILTIN_MODELS.anthropic.find((m) => m.id === "claude-fable-5-2")).toEqual({ id: "claude-fable-5-2", name: "Claude Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] });
+  });
+
   it("keeps a saved model the list does not show", () => {
     const list = withModel(BUILTIN_MODELS.openai, "openai", "gpt-custom");
     expect(list[list.length - 1]).toEqual({ id: "gpt-custom", name: "gpt-custom", efforts: [] });
