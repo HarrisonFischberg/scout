@@ -232,12 +232,14 @@ test("no winning code: offers to search again, searches without repeating codes,
     "I tested 37 codes (5 found online for shop and 32 guesses) and none lowered your total of $100.00, so your cart is unchanged. I couldn't find any more codes to try.",
     BATCH_WAIT,
   );
-  // The listed coupon pages read first, four searches at once from different
-  // angles, then a second round of four, which names the codes already tried
-  // and looks in other places.
-  expect(asks).toHaveLength(9);
+  // The listed coupon pages read first, five searches at once from different
+  // angles (the fifth, every big coupon site by name, is the owner's request of
+  // 2026-10-29, commit d1be34f), then a second round of four, which names the
+  // codes already tried and looks in other places.
+  expect(asks).toHaveLength(10);
   expect(asks[0]).toContain("First job, no searching");
-  for (const ask of asks.slice(5)) {
+  for (const ask of asks.slice(1, 6)) expect(ask).not.toContain("Already tried, do not list these again");
+  for (const ask of asks.slice(6)) {
     expect(ask).toContain("Already tried, do not list these again");
     // In the order they were tested (see the first test).
     expect(ask).toContain("SAVE10, FREESHIP, SAVE20, WELCOME5, BOGUS99");

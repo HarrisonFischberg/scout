@@ -65,7 +65,8 @@ const copied = (page: Page): Promise<string> =>
 
 test("an error offers Copy diagnostics and the report is the Actual behavior", async ({ page }) => {
   await openPopup(page);
-  await page.getByLabel("Ask about this page").fill("What does the widget cost?");
+  // About the page, so it is read (since #83, 3bc6830, a general question is sent without it: src/chat/intent.ts).
+  await page.getByLabel("Ask about this page").fill("What does the widget on this page cost?");
   await page.getByRole("button", { name: "Send" }).click();
   const err = page.getByRole("log").locator(".msg.error", { hasText: "The API key was rejected." });
   await expect(err).toBeVisible();
@@ -85,7 +86,7 @@ test("an error offers Copy diagnostics and the report is the Actual behavior", a
   expect(report).not.toContain(KEY);
   expect(report).not.toContain("SECRET-PAGE-TEXT");
   expect(report).not.toContain("session=abc");
-  expect(report).not.toContain("What does the widget cost?");
+  expect(report).not.toContain("What does the widget on this page cost?");
 });
 
 // Owner request 2026-11-08: Settings has "Send Debug Logs to support@rarecreatures.app" with a note field
