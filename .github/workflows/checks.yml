@@ -43,10 +43,6 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm run build
-      # A Mac with no trackpad shows always-on scrollbars, which take the taps the
-      # iPhone edge-tab tests aim at the right edge. iPhone has none.
-      - if: runner.os == 'macOS'
-        run: defaults write NSGlobalDomain AppleShowScrollBars -string WhenScrolling
       - run: npx playwright test --trace off
         env:
           E2E_BROWSER: ${{ matrix.browser }}

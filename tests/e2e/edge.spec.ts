@@ -116,6 +116,30 @@ async function tabThere(page: Page, at: { x: number; y: number }): Promise<boole
   return page.evaluate(({ x, y }) => (document.elementFromPoint(x, y) as HTMLElement | null)?.getAttribute("style")?.includes("2147483647") === true, at);
 }
 
+/**
+ * Waits until a script scroll has reached the screen. WebKit scrolls on another thread, and
+ * a touch or pointer press that lands before that thread catches up is hit-tested against
+ * the old position, as a tap on a still-moving page is on a real iPhone (first CI runs on
+ * macOS, 2026-12-10: the tap after scrollTo was lost about one run in two).
+ */
+async function scrollSettled(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let last = -1;
+        let same = 0;
+        const tick = (): void => {
+          same = window.scrollY === last ? same + 1 : 0;
+          last = window.scrollY;
+          if (same >= 5) done();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  await page.waitForTimeout(150);
+}
+
 const panelOpens = async (page: Page) => (await fake(page)).panelOpens;
 /** Frames the extension put in the page: there must be none. */
 const extensionFrames = (page: Page) => page.frames().filter((f) => f !== page.mainFrame()).length;
@@ -381,6 +405,7 @@ test.describe("iPhone", () => {
     expect(await tabThere(page, { x: Math.round(vp.width / 2), y })).toBe(false);
 
     // One tap opens Scout.
+    await scrollSettled(page);
     await page.touchscreen.tap(vp.width - 8, y);
     await expect.poll(() => panelOpens(page)).toBe(1);
   });
@@ -392,6 +417,7 @@ test.describe("iPhone", () => {
     const vp = page.viewportSize() ?? { width: 390, height: 664 };
     const from = await tabPoint(page);
     await expect.poll(() => tabThere(page, from)).toBe(true);
+    await scrollSettled(page);
     // A pointer drag (Playwright's touchscreen has no drag).
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
