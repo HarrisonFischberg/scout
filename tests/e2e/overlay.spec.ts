@@ -258,7 +258,9 @@ test.describe("on iPhone", () => {
       return { overlay: r(o), pointer: r(p), height: window.innerHeight };
     });
     expect(boxes.overlay.topLayer).toBe(false);
-    expect(boxes.overlay.bottom).toBe(boxes.height);
+    // Reaches the bottom edge: WebKit at 3x reports the box half a device pixel past the whole-number viewport height.
+    expect(boxes.overlay.bottom).toBeGreaterThanOrEqual(boxes.height);
+    expect(boxes.overlay.bottom).toBeLessThan(boxes.height + 1);
     expect(boxes.pointer).toMatchObject({ w: 0, h: 0, topLayer: false });
     // The pill is on screen, at the very bottom.
     const pill = await inShadow(page, (root) => {

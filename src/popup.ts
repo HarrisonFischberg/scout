@@ -3215,6 +3215,8 @@ async function main(): Promise<void> {
         img.referrerPolicy = "no-referrer";
         img.src = iconUrl;
         img.addEventListener("error", () => img.replaceWith(letterTile()), { once: true });
+        // WebKit can report an empty or undecodable icon as loaded: no picture means the letter tile too.
+        img.addEventListener("load", () => void (img.naturalWidth === 0 && img.replaceWith(letterTile())), { once: true });
         icon = img;
       }
       icon.setAttribute("aria-hidden", "true");
