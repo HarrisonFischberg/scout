@@ -19,3 +19,30 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run check:release
+  # Browser tests (tests/e2e) against the local fixture and mock servers only:
+  # no API keys, no network calls to providers. WebKit is the default project;
+  # Chromium runs through E2E_BROWSER=chromium (playwright.config.ts).
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit chromium
+      - run: npm run build
+      - run: npx playwright test --trace off
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results-${{ matrix.browser }}
+          path: test-results/
+          if-no-files-found: ignore
