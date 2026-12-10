@@ -368,6 +368,11 @@ test.describe("iPhone", () => {
       const spacer = document.createElement("div");
       spacer.style.height = "4000px";
       document.body.appendChild(spacer);
+      // An iPhone has no scrollbar that takes room or touches. A Mac without a trackpad
+      // (the CI runner) draws a classic one over the right edge, where the tab sits.
+      const bare = document.createElement("style");
+      bare.textContent = "html { scrollbar-width: none; } ::-webkit-scrollbar { display: none; }";
+      document.head.appendChild(bare);
     });
 
   test("the tab is not in the top layer and adds nothing fixed across the screen or along its bottom edge", async ({ page }) => {
@@ -406,8 +411,9 @@ test.describe("iPhone", () => {
 
     // One tap opens Scout.
     await scrollSettled(page);
+    const bar = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
     await page.touchscreen.tap(vp.width - 8, y);
-    await expect.poll(() => panelOpens(page)).toBe(1);
+    await expect.poll(() => panelOpens(page), "one tap opens Scout (scrollbar width " + bar + "px)").toBe(1);
   });
 
   test("dragging after a scroll drops the tab where the finger lets go", async ({ page }) => {
