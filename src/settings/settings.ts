@@ -3,6 +3,7 @@
 import type { Provider } from "../keychain";
 import { EFFORTS, type Effort } from "../providers/types";
 import { browserName, siteAccessSettings, TARGET } from "../platform";
+import { DIAG_KEY } from "../diagnostics";
 import { withLock } from "./lock";
 
 export type Retention = "off" | "7" | "30";
@@ -252,8 +253,8 @@ export async function deleteAllData(deps: DeleteDeps): Promise<DeleteReport> {
     await deps.deleteKey("anthropic");
     await deps.deleteKey("openai");
   });
-  // Under the history lock, so a save that already read the old list cannot write it back after the wipe.
-  const storage = await attempt(() => withLock(HISTORY_KEY, () => deps.storage.clear()));
+  // Under the history and debug-log locks, so a save that already read the old data cannot write it back after the wipe.
+  const storage = await attempt(() => withLock(DIAG_KEY, () => withLock(HISTORY_KEY, () => deps.storage.clear())));
   let remainingOrigins: string[] = [];
   const removed = await attempt(async () => {
     const origins = await deps.listGrantedOrigins();
