@@ -411,7 +411,7 @@ test("the model pill opens the Models sheet: picking a model or effort saves it 
 
   // Close changes nothing.
   await pill.click();
-  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(pill).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => savedSettings(page)).toMatchObject({ model: "claude-opus-5-5", effort: "low" });
