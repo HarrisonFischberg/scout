@@ -30,6 +30,7 @@ import {
   type CouponAttempt,
   type DiscoveryInfo,
 } from "./finder";
+import { confirmAtCheckout, looksLikeCheckout } from "./confirm";
 import { locateForm } from "./locate";
 import { identifyMerchant, sellsLine } from "./merchant";
 import { formatMoney } from "./money";
@@ -50,8 +51,8 @@ export const FOUND_EVERY_MS = 8000;
 export type CouponEvent =
   /** A line in the Working card. */
   | { kind: "say"; text: string }
-  /** A milestone in the chat: a new one, or new words for one already shown (same `step`). */
-  | { kind: "step"; step: number; text: string }
+  /** A milestone in the chat: a new one, or new words for one already shown (same `step`). `phase`: the run went on to check its winner at checkout. */
+  | { kind: "step"; step: number; text: string; phase?: "checkout" }
   /** The newest milestone is settled (no moving indicator). */
   | { kind: "steps-end" }
   | { kind: "attempt"; attempt: CouponAttempt; currency?: string }
@@ -85,6 +86,8 @@ export interface CouponJobDeps {
   tabs: PageBrowser;
   allowBrowser(pages: BrowserTarget[]): Promise<boolean>;
   storage?: { get(key: string): Promise<Record<string, unknown>>; set(items: Record<string, unknown>): Promise<void> };
+  /** Why the tab's site may not be used now (blocked in Settings or by the organization), or null: checked again once checkout opens, which can be on another site. */
+  blocked?(): Promise<string | null>;
   /** Asks the person whether to search again; false when stopped. */
   askMore(state: BatchState, signal: AbortSignal): Promise<boolean>;
   emit(e: CouponEvent): void;
@@ -108,9 +111,9 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
   let stepCount = 0;
   let latestStep = 0;
   const steps = {
-    post(text: string): number {
+    post(text: string, phase?: "checkout"): number {
       latestStep = ++stepCount;
-      emit({ kind: "step", step: latestStep, text });
+      emit({ kind: "step", step: latestStep, text, ...(phase ? { phase } : {}) });
       return latestStep;
     },
     edit: (step: number, text: string): void => emit({ kind: "step", step, text }),
@@ -165,13 +168,14 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
           ? new Promise<ActionResult>((r) => setTimeout(() => r({ ok: true, action: "wait", message: "Waited." }), Math.min(Math.max(a.ms, 0), 10_000)))
           : page.act(a),
     };
-    const locate = async (view: Snapshot) => {
+    const locateWith = (signal: AbortSignal) => async (view: Snapshot) => {
       trace("coupons:locate");
-      const r = await locateForm(client, model, view, ac.signal, deps.effort);
+      const r = await locateForm(client, model, view, signal, deps.effort);
       addUsage(r.usage);
       trace("coupons:locate " + (r.hints ? Object.keys(r.hints).join(",") : "none"));
       return r.hints;
     };
+    const locate = locateWith(ac.signal);
     // 1. A way to test codes, before any search: the store's cart API or its
     //    coupon box. A page with neither stops here, in seconds.
     say("Looking for the coupon box on this page…");
@@ -186,7 +190,11 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
         trace("coupons:checkout press");
         const step = await goToCheckout(couponPage, here);
         trace("coupons:checkout " + (step.ok ? "opened" : step.why));
-        if (step.ok) {
+        const blocked = step.ok && deps.blocked ? await deps.blocked().catch(() => null) : null;
+        if (blocked) {
+          trace("coupons:checkout blocked");
+          tester = { error: "no_form", message: blocked };
+        } else if (step.ok) {
           atCheckout = true;
           emit({ kind: "page", url: step.url });
           tester = await openCouponTester(couponPage, { locate });
@@ -496,12 +504,56 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
     over = true;
     ac.abort();
     await searched.catch(() => undefined);
+    // 3. The winner went on in the cart: confirm it at checkout when the cart has a safe Checkout control
+    //    (coupon plan step 9). Never on a run that already works on checkout.
+    const winner = outcome.best;
+    if (outcome.status === "done" && outcome.applied && winner && !winner.combo && !atCheckout && !run.isStopped) {
+      const here = await couponPage.snapshot().catch(() => null);
+      if (here && checkoutTarget(here) && !looksLikeCheckout(here)) {
+        say("Checking " + winner.code + " at checkout (nothing is bought, and none of your details are filled in)…");
+        const step = steps.post("Checking " + winner.code + " at checkout…", "checkout");
+        // The search's own abort ended with testing; this phase may still ask where the checkout's coupon box is.
+        const confirmAc = new AbortController();
+        const onStop = (): void => confirmAc.abort();
+        run.signal.addEventListener("abort", onStop, { once: true });
+        try {
+          const others = outcome.attempts
+            .filter((a) => !a.combo && a.code !== winner.code && a.accepted !== false && a.saving !== null && a.saving > 0)
+            .sort((a, b) => (b.saving ?? 0) - (a.saving ?? 0));
+          outcome.checkout = await confirmAtCheckout({
+            page: couponPage,
+            from: here,
+            best: winner,
+            others,
+            open: () => openCouponTester(couponPage, { locate: locateWith(confirmAc.signal) }),
+            stopped: () => run.isStopped,
+            ...(deps.blocked ? { blocked: deps.blocked } : {}),
+            trace,
+            onPage: (url) => emit({ kind: "page", url }),
+          });
+        } finally {
+          run.signal.removeEventListener("abort", onStop);
+        }
+        const c = outcome.checkout;
+        steps.edit(step, c.result === "confirmed" ? "Checked " + winner.code + " at checkout: still applied." : c.result === "not_checked" ? "Could not check " + winner.code + " at checkout." : "Checked " + winner.code + " at checkout.");
+        if (c.why === "stopped") outcome.status = "stopped";
+        // A code the checkout refused after the cart took it counts as refused here, like any other (priority.ts).
+        if (storage && c.refused.length) {
+          const turned: CouponAttempt[] = c.refused.map((r) => ({ code: r.code, origin: "verified", total: null, saving: 0, accepted: false, note: "Refused at checkout." }));
+          saves.push(withLock(REFUSED_KEY, async () => {
+            const all = parseRefused((await storage.get(REFUSED_KEY))[REFUSED_KEY]);
+            await storage.set({ [REFUSED_KEY]: noteRefused(all, merchant.domain, turned) });
+          }).catch(() => undefined));
+        }
+      } else trace("coupons:confirm none");
+    }
+    const checkoutRefused = new Set((outcome.checkout?.refused ?? []).map((r) => r.code));
     // Remember what worked here (and count remembered codes the store refused), on this device.
     if (storage && outcome.baseline) {
       const base = outcome.baseline;
       const seen = {
-        worked: outcome.attempts.filter((a) => !a.combo && a.accepted !== false && a.saving !== null && a.saving > 0).map((a) => ({ code: a.code, pct: ((a.saving ?? 0) / base) * 100 })),
-        refused: outcome.attempts.filter((a) => !a.combo && a.origin === "remembered" && (a.accepted === false || !a.saving)).map((a) => a.code),
+        worked: outcome.attempts.filter((a) => !a.combo && !checkoutRefused.has(a.code) && a.accepted !== false && a.saving !== null && a.saving > 0).map((a) => ({ code: a.code, pct: ((a.saving ?? 0) / base) * 100 })),
+        refused: [...outcome.attempts.filter((a) => !a.combo && a.origin === "remembered" && (a.accepted === false || !a.saving)).map((a) => a.code), ...checkoutRefused],
       };
       // Updated on what is saved now, not what this run read at its start: another tab's run may have saved since.
       saves.push(withLock(WORKED_KEY, async () => {
