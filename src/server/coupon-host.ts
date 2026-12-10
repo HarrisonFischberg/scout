@@ -74,6 +74,8 @@ export interface CouponProgress {
   started_at: number;
   tried: number;
   best?: { code: string; saving: number; currency?: string };
+  /** The run had applied its best code to the cart and gone on to check it at checkout. */
+  phase?: "checkout";
 }
 
 /**
@@ -196,6 +198,7 @@ export class CouponHost {
     if (e.kind !== "page") r.events.push(wire);
     if (e.kind === "attempt" || e.kind === "step") {
       if (e.kind === "attempt") track(r.progress, e);
+      if (e.kind === "step" && e.phase) r.progress.phase = e.phase;
       void this.saveProgress();
     }
     const payload = { tab_id: r.tab_id, ...wire };
@@ -261,6 +264,8 @@ export class CouponHost {
       tabs: this.deps.tabs(p.window_id),
       allowBrowser: (pages) => this.deps.allowBrowser(pages, trace),
       ...(this.deps.storage ? { storage: this.deps.storage } : {}),
+      // Checked again once checkout opens: it can be on another site.
+      ...(this.deps.blocked ? { blocked: () => this.deps.blocked!(p.tab_id) } : {}),
       askMore: (state, signal) => {
         overlay({ type: "overlay:state", state: "waiting" });
         return this.ask(r, state, signal).then((more) => {
@@ -372,7 +377,8 @@ function progressWords(p: CouponProgress): string {
 
 /** The chat's answer for a run the worker lost. */
 export function lostSummary(p: CouponProgress): string {
-  return "Scout's coupon search stopped before it finished, because Safari closed Scout in the background. " + progressWords(p) + " Check the discount box before you pay, and tap Find coupons to search again.";
+  const checking = p.phase === "checkout" && p.best ? " It had applied " + p.best.code + " to your cart and was checking it at checkout." : "";
+  return "Scout's coupon search stopped before it finished, because Safari closed Scout in the background. " + progressWords(p) + checking + " Check the discount box before you pay, and tap Find coupons to search again.";
 }
 
 // Stored data is untrusted input: malformed rows are dropped.
@@ -384,7 +390,15 @@ export function parseProgress(raw: unknown): CouponProgress[] {
     if (!r || typeof r.tab_id !== "number" || typeof r.conv !== "string" || typeof r.started_at !== "number" || typeof r.tried !== "number") continue;
     const b = r.best;
     const best = b && typeof b.code === "string" && typeof b.saving === "number" ? { code: b.code.slice(0, 64), saving: b.saving, ...(typeof b.currency === "string" ? { currency: b.currency.slice(0, 8) } : {}) } : undefined;
-    out.push({ tab_id: r.tab_id, conv: r.conv, ...(typeof r.site === "string" ? { site: r.site } : {}), started_at: r.started_at, tried: Math.max(0, Math.floor(r.tried)), ...(best ? { best } : {}) });
+    out.push({
+      tab_id: r.tab_id,
+      conv: r.conv,
+      ...(typeof r.site === "string" ? { site: r.site } : {}),
+      started_at: r.started_at,
+      tried: Math.max(0, Math.floor(r.tried)),
+      ...(best ? { best } : {}),
+      ...(r.phase === "checkout" ? { phase: "checkout" as const } : {}),
+    });
   }
   return out;
 }
