@@ -139,7 +139,7 @@ test.describe("Scout app chat", () => {
     await page.reload();
     await page.getByRole("button", { name: "Chats" }).click();
     await expect(page.getByRole("dialog", { name: "Chats" }).locator(".open")).toHaveCount(1);
-    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close" }).click();
+    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close", exact: true }).click();
     await page.getByLabel("Message").fill("Hi again");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.locator(".msg.assistant")).toHaveCount(1);
@@ -163,7 +163,7 @@ test.describe("Scout app chat", () => {
     await expect(list.locator(".open")).toHaveCount(0);
     await list.getByRole("button", { name: "Undo" }).click();
     await expect(list.locator(".open")).toHaveCount(1);
-    await list.getByRole("button", { name: "Close" }).click();
+    await list.getByRole("button", { name: "Close", exact: true }).click();
 
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
