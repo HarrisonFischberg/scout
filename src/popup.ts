@@ -3207,19 +3207,19 @@ async function main(): Promise<void> {
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button";
-      let icon: HTMLElement = letterTile();
+      // The letter tile shows first; the store's icon takes its place only once it has loaded
+      // with a picture. WebKit fires neither load nor error for some empty icons, so a
+      // swap-on-error would leave a blank square.
+      const icon = letterTile();
       if (iconUrl) {
         const img = document.createElement("img");
         img.className = "site-icon";
         img.alt = "";
+        img.setAttribute("aria-hidden", "true");
         img.referrerPolicy = "no-referrer";
+        img.addEventListener("load", () => void (img.naturalWidth > 0 && icon.replaceWith(img)), { once: true });
         img.src = iconUrl;
-        img.addEventListener("error", () => img.replaceWith(letterTile()), { once: true });
-        // WebKit can report an empty or undecodable icon as loaded: no picture means the letter tile too.
-        img.addEventListener("load", () => void (img.naturalWidth === 0 && img.replaceWith(letterTile())), { once: true });
-        icon = img;
       }
-      icon.setAttribute("aria-hidden", "true");
       b.append(icon, s.label);
       b.addEventListener("click", () => void ask(s.prompt));
       li.appendChild(b);
