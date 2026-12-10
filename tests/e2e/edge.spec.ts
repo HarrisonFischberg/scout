@@ -177,14 +177,17 @@ test("dragging moves the tab to the other side and remembers where it was droppe
   await expect.poll(() => panelOpens(page)).toBe(1);
 });
 
-test("arrow keys move a focused tab without dragging", async ({ page }) => {
+test("arrow keys move a focused tab without dragging", async ({ page, browserName }) => {
+  // Engine difference: WebKit (Safari) reaches buttons and links with Option+Tab;
+  // Chromium reaches them with plain Tab and ignores Alt+Tab. Same check on each.
+  const optionTab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   await openPage(page, { on: true, side: "right", y: 0.45 });
   const at = await tabPoint(page);
   await expect.poll(() => tabThere(page, at)).toBe(true);
   // Option-Tab reaches buttons and links in Safari (Tab alone only reaches fields).
   // The tab is last in the document, after the fixture's three links.
   const onTab = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.getAttribute("style")?.includes("2147483647") === true);
-  for (let i = 0; i < 5 && !(await onTab()); i++) await page.keyboard.press("Alt+Tab");
+  for (let i = 0; i < 5 && !(await onTab()); i++) await page.keyboard.press(optionTab);
   expect(await onTab()).toBe(true);
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");

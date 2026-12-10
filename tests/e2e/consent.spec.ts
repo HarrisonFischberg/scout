@@ -171,7 +171,10 @@ test("Not now sends nothing, keeps the question, and returns focus", async ({ pa
   expect(await stored(page)).toBeUndefined();
 });
 
-test("keyboard: Option+Tab stays inside the dialog and reaches the link and both buttons", async ({ page }) => {
+test("keyboard: Option+Tab stays inside the dialog and reaches the link and both buttons", async ({ page, browserName }) => {
+  // Engine difference: WebKit (Safari) reaches buttons and links with Option+Tab;
+  // Chromium reaches them with plain Tab and ignores Alt+Tab. Same check on each.
+  const optionTab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   await openPopup(page);
   await page.getByLabel("Ask about this page").fill("Hi");
   await page.getByLabel("Ask about this page").press("Enter");
@@ -179,7 +182,7 @@ test("keyboard: Option+Tab stays inside the dialog and reaches the link and both
   await expect(dialog).toBeVisible();
   const seen = new Set<string>();
   for (let i = 0; i < 8; i++) {
-    await page.keyboard.press("Alt+Tab");
+    await page.keyboard.press(optionTab);
     const where = await page.evaluate(() => {
       const a = document.activeElement as HTMLElement | null;
       if (!a || a === document.body) return null;
