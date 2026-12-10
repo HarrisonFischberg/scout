@@ -1,4 +1,5 @@
 import { ProviderError, errorDetail, errorFromStatus } from "./errors";
+import { withRetry } from "./retry";
 import { readSse } from "./sse";
 import type { ChatMessage, ChatRequest, ProviderClient, ProviderConfig, StreamEvent } from "./types";
 import { bareHost } from "../permissions/gate";
@@ -100,7 +101,12 @@ function resumable(content: Array<RawBlock | undefined>): RawBlock[] {
 export function createAnthropic(cfg: ProviderConfig): ProviderClient {
   return {
     id: "anthropic",
-    async *stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+    stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      return withRetry(() => attempt(req), { ...(req.signal ? { signal: req.signal } : {}), ...(cfg.sleep ? { sleep: cfg.sleep } : {}) });
+    },
+  };
+
+  async function* attempt(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         name: t.name,
         description: t.description,
@@ -308,8 +314,11 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
               if (typeof ev.delta?.stop_reason === "string") stop = ev.delta.stop_reason;
               if (typeof ev.delta?.container?.id === "string") container = ev.delta.container.id;
               break;
-            case "error":
-              throw new ProviderError("anthropic", "stream_error");
+            case "error": {
+              // Overloaded or a server error mid-stream: worth another try if nothing came yet (src/providers/retry.ts).
+              const kind = ev.error?.type;
+              throw new ProviderError("anthropic", "stream_error", kind === "overloaded_error" ? 529 : kind === "api_error" ? 500 : undefined);
+            }
           }
         }
         outputTokens += respOut;
@@ -331,6 +340,5 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         },
       };
       yield { type: "done" };
-    },
-  };
+  }
 }

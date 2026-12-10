@@ -1,4 +1,5 @@
 import { ProviderError, errorDetail, errorFromStatus } from "./errors";
+import { withRetry } from "./retry";
 import { readSse } from "./sse";
 import type { ChatMessage, ChatRequest, ProviderClient, ProviderConfig, StreamEvent, Usage } from "./types";
 
@@ -29,7 +30,12 @@ interface Call {
 export function createOpenAI(cfg: ProviderConfig): ProviderClient {
   return {
     id: "openai",
-    async *stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+    stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      return withRetry(() => attempt(req), { ...(req.signal ? { signal: req.signal } : {}), ...(cfg.sleep ? { sleep: cfg.sleep } : {}) });
+    },
+  };
+
+  async function* attempt(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         type: "function",
         name: t.name,
@@ -142,6 +148,5 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
       }
       yield { type: "usage", usage };
       yield { type: "done" };
-    },
-  };
+  }
 }

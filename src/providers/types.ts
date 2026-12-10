@@ -126,4 +126,6 @@ export interface ProviderConfig {
   fetch: FetchLike;
   /** Overridable for tests only. */
   baseUrl?: string;
+  /** The wait between retries (src/providers/retry.ts). Overridable for tests only. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }

@@ -97,6 +97,6 @@ export function errorFromStatus(provider: ProviderId, res: Response, detail?: st
   if (detail && NO_CREDIT.test(detail) && (s === 400 || s === 402 || s === 403 || s === 429)) return new ProviderError(provider, "no_credit", s, undefined, detail);
   if (s === 401 || s === 403) return new ProviderError(provider, "auth_invalid", s, undefined, detail);
   if (s === 429) return new ProviderError(provider, "rate_limited", s, retryAfter, detail);
-  if (s >= 500) return new ProviderError(provider, "provider_unavailable", s, undefined, detail);
+  if (s >= 500) return new ProviderError(provider, "provider_unavailable", s, retryAfter, detail);
   return new ProviderError(provider, "bad_request", s, undefined, detail);
 }

@@ -1719,6 +1719,8 @@ async function main(): Promise<void> {
     if (m.status === "complete" || m.status === "error") finalize(w.message_id);
     else if (w.event.kind === "text" || w.event.kind === "citation" || w.event.kind === "tool_done" || w.event.kind === "handoff" || w.event.kind === "step" || w.event.kind === "tool_request") {
       if (w.event.kind === "handoff") trace("apple:handoff");
+      // A busy provider tried again (src/providers/retry.ts): status and wait only.
+      if (w.event.kind === "step" && w.event.step.step === "retry") trace("model:retry " + (w.event.step.detail ?? ""));
       renderView(w.message_id);
     }
   }

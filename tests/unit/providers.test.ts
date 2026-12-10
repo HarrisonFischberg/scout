@@ -101,7 +101,8 @@ describe("openai adapter", () => {
 });
 
 describe.each(["anthropic", "openai"] as const)("%s error mapping", (id) => {
-  const run = (f: FetchLike) => collect(createProvider(id, { apiKey: "k", fetch: f }).stream(req));
+  // Retries (src/providers/retry.ts) wait without delay here; the error that ends the stream is the same.
+  const run = (f: FetchLike) => collect(createProvider(id, { apiKey: "k", fetch: f, sleep: async () => {} }).stream(req));
 
   it.each([
     [401, "auth_invalid"],
@@ -353,7 +354,7 @@ describe("rejected requests carry the provider's reason", () => {
 
   it("a 429 or 500 keeps its plain message", async () => {
     const f: FetchLike = async () => new Response(JSON.stringify({ error: { message: "Overloaded" } }), { status: 529 });
-    const err = await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream(search)).catch((e) => e);
+    const err = await collect(createProvider("anthropic", { apiKey: "k", fetch: f, sleep: async () => {} }).stream(search)).catch((e) => e);
     expect(err.userMessage).toBe("The provider is having problems. Try again shortly.");
   });
 });

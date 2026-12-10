@@ -93,7 +93,7 @@ export function fromWire(p: Record<string, unknown>): { message_id: string; seq:
       event = {
         kind: "step",
         step:
-          name === "search" || name === "fetch"
+          name === "search" || name === "fetch" || name === "retry"
             ? { step: name, ...(detail ? { detail } : {}) }
             : name === "results"
               ? { step: name, ...(n("count") ? { count: n("count") } : {}) }
