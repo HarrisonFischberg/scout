@@ -24,13 +24,15 @@ const ALL: Effort[] = [...EFFORTS];
 const OPENAI_EFFORTS: Effort[] = ["low", "medium", "high"];
 
 // Anthropic: https://platform.claude.com/docs/en/about-claude/models (claude-api
-// skill table, cached 2026-10-06). OpenAI: the app's existing default only; the
+// skill table, cached 2026-11-03; Fable 5.1 is still served, so a saved choice
+// of it stays valid). OpenAI: the app's existing default only; the
 // rest come from the live list.
 export const BUILTIN_MODELS: Record<ProviderId, ModelInfo[]> = {
   anthropic: [
     { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: ALL },
     { id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ALL },
     { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", efforts: ALL },
+    { id: "claude-fable-5-2", name: "Claude Fable 5.2", efforts: ALL },
     { id: "claude-fable-5-1", name: "Claude Fable 5.1", efforts: ALL },
   ],
   openai: [{ id: "gpt-5", name: "GPT-5", efforts: OPENAI_EFFORTS }],

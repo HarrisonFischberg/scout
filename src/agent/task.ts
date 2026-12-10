@@ -26,7 +26,7 @@ import { fencePage } from "../chat/prompt";
 import { cleanUrl, redactSecrets } from "../context/clean";
 import { alwaysAllowed, blockedBy, hostOf, screenshotDecision, type PageAccess } from "../permissions/gate";
 import { ProviderError } from "../providers/errors";
-import type { ChatMessage, ContentPart, Effort, ProviderClient, ToolSpec, Usage } from "../providers/types";
+import { addUsage, type ChatMessage, type ContentPart, type Effort, type ProviderClient, type ToolSpec, type Usage } from "../providers/types";
 import { classifyNavigation, classifyTaskAction, detectCaptcha, type Classification, type SensitiveKind } from "../safety/classifier";
 import type { Snapshot } from "../snapshot/snapshot";
 import type { ToolImage } from "../tools/host";
@@ -424,10 +424,7 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
       })) {
         if (ev.type === "text") note += ev.delta;
         else if (ev.type === "tool_call" && !call) call = { name: ev.name, input: ev.input };
-        else if (ev.type === "usage") {
-          usage.inputTokens += ev.usage.inputTokens;
-          usage.outputTokens += ev.usage.outputTokens;
-        }
+        else if (ev.type === "usage") addUsage(usage, ev.usage);
       }
     } catch (err) {
       if (halted()) return end("stopped", "Stopped.");

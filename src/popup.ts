@@ -1719,6 +1719,8 @@ async function main(): Promise<void> {
     if (m.status === "complete" || m.status === "error") finalize(w.message_id);
     else if (w.event.kind === "text" || w.event.kind === "citation" || w.event.kind === "tool_done" || w.event.kind === "handoff" || w.event.kind === "step" || w.event.kind === "tool_request") {
       if (w.event.kind === "handoff") trace("apple:handoff");
+      // A busy provider tried again (src/providers/retry.ts): status and wait only.
+      if (w.event.kind === "step" && w.event.step.step === "retry") trace("model:retry " + (w.event.step.detail ?? ""));
       renderView(w.message_id);
     }
   }
@@ -2370,7 +2372,12 @@ async function main(): Promise<void> {
         showConfirm({ prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
         break;
       case "done": {
-        const usage: Usage = { inputTokens: Number(p.input_tokens ?? 0), outputTokens: Number(p.output_tokens ?? 0) };
+        const usage: Usage = {
+          inputTokens: Number(p.input_tokens ?? 0),
+          outputTokens: Number(p.output_tokens ?? 0),
+          ...(p.cache_read_tokens ? { cacheReadTokens: Number(p.cache_read_tokens) } : {}),
+          ...(p.cache_write_tokens ? { cacheWriteTokens: Number(p.cache_write_tokens) } : {}),
+        };
         task.resolve({ status: String(p.status ?? "error"), summary: String(p.summary ?? ""), usage });
         break;
       }

@@ -19,7 +19,7 @@ import type { Provider } from "../keychain";
 import { ProviderError } from "../providers/errors";
 import { isVideoText } from "../context/youtube";
 import { APPLE_MODEL, APPLE_PROMPT_CHARS, AppleModelError, appleCouldNotAnswer, appleRepeats, needsFreshFacts, stripSourceMarkers } from "../providers/apple";
-import { textOf, type ChatMessage, type ContentPart, type Effort, type ProviderClient, type ToolSpec, type Usage } from "../providers/types";
+import { addUsage, textOf, type ChatMessage, type ContentPart, type Effort, type ProviderClient, type ToolSpec, type Usage } from "../providers/types";
 import type { ToolStatus } from "../tools/registry";
 import type { NumberedEvent, ServerEvent } from "./protocol";
 
@@ -335,11 +335,7 @@ export class ScoutServer {
             }
           } else if (ev.type === "progress") this.emit(run, { kind: "step", step: ev.step });
           else if (ev.type === "tool_call") calls.push(ev);
-          else if (ev.type === "usage") {
-            usage.inputTokens += ev.usage.inputTokens;
-            usage.outputTokens += ev.usage.outputTokens;
-            if (ev.usage.webSearches) usage.webSearches = (usage.webSearches ?? 0) + ev.usage.webSearches;
-          }
+          else if (ev.type === "usage") addUsage(usage, ev.usage);
         }
         if (!calls.length || signal.aborted) break;
         messages.push({

@@ -51,14 +51,35 @@ export interface ChatRequest {
   webFetch?: boolean;
   /** Max page fetches per request (Anthropic `max_uses`). Default: `webSearchMaxUses`. */
   webFetchMaxUses?: number;
+  /**
+   * Anthropic prompt caching (src/providers/anthropic.ts), on unless false.
+   * Off for a request whose prompt is never sent again (a one-shot request,
+   * or parallel passes that cannot read each other's cache), where the cache
+   * write would only add its premium. OpenAI caches on its own either way.
+   */
+  cache?: boolean;
   signal?: AbortSignal;
 }
 
 export interface Usage {
+  /** Every prompt token, cached or not (so budgets and long-prompt pricing see the whole prompt). */
   inputTokens: number;
   outputTokens: number;
   /** Server-side web searches, billed per search (Anthropic). Absent when none ran. */
   webSearches?: number;
+  /** Part of `inputTokens` read from the prompt cache. Absent when none. */
+  cacheReadTokens?: number;
+  /** Part of `inputTokens` written to the prompt cache (Anthropic). Absent when none. */
+  cacheWriteTokens?: number;
+}
+
+/** Adds `more` into `into`; optional counts stay absent while zero. */
+export function addUsage(into: Usage, more: Usage): void {
+  into.inputTokens += more.inputTokens;
+  into.outputTokens += more.outputTokens;
+  if (more.webSearches) into.webSearches = (into.webSearches ?? 0) + more.webSearches;
+  if (more.cacheReadTokens) into.cacheReadTokens = (into.cacheReadTokens ?? 0) + more.cacheReadTokens;
+  if (more.cacheWriteTokens) into.cacheWriteTokens = (into.cacheWriteTokens ?? 0) + more.cacheWriteTokens;
 }
 
 export type StreamEvent =
@@ -105,4 +126,6 @@ export interface ProviderConfig {
   fetch: FetchLike;
   /** Overridable for tests only. */
   baseUrl?: string;
+  /** The wait between retries (src/providers/retry.ts). Overridable for tests only. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
