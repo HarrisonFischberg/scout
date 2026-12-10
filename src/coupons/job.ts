@@ -190,7 +190,7 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
         trace("coupons:checkout press");
         const step = await goToCheckout(couponPage, here);
         trace("coupons:checkout " + (step.ok ? "opened" : step.why));
-        const blocked = step.ok && deps.blocked ? await deps.blocked().catch(() => null) : null;
+        const blocked = step.ok && deps.blocked ? await deps.blocked().catch(() => "Scout could not check whether it is allowed on the checkout's site, so it stopped there.") : null;
         if (blocked) {
           trace("coupons:checkout blocked");
           tester = { error: "no_form", message: blocked };

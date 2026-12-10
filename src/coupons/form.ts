@@ -32,7 +32,7 @@ const REMOVE_HREF = /remove[_-]?coupon|coupon.{0,20}remove|remove.{0,20}(coupon|
 // What stores say when a code fails, and when it works. "Already used" is how a
 // checkout often refuses a code the cart took (coupon plan step 9).
 const REJECT_RE =
-  /\b(?:invalid|not\s+(?:a\s+)?valid|isn['’]t\s+(?:a\s+)?valid|expired|already\s+(?:been\s+)?(?:used|redeemed)|used\s+up|usage\s+limit|not\s+(?:be\s+)?applied|(?:can['’]?t|cannot|could\s*n['’]?o?t|unable\s+to)\s+(?:be\s+)?(?:apply|applied|use|used|find|found|redeem|combine|combined)|does\s*n['’]?o?t\s+exist|doesn['’]t\s+(?:exist|apply)|not\s+(?:found|recogni[sz]ed|eligible|applicable|available|active)|no\s+longer|minimum|enter\s+a\s+valid|incorrect|unknown\s+(?:code|coupon)|ung[uü]ltig|invalide|no\s+(?:es\s+)?v[aá]lido|non\s+valido|ongeldig|nieprawid[lł]owy)/i;
+  /\b(?:invalid|not\s+(?:a\s+)?valid|isn['’]t\s+(?:a\s+)?valid|expired|(?:has|was|is|code)\s+already\s+(?:been\s+)?(?:used|redeemed)|already\s+(?:used|redeemed)\s+(?:this|that|the)\s+(?:code|coupon|discount|promo)|already\s+been\s+(?:used|redeemed)|(?:been|is|was)\s+used\s+up|(?:reached|exceeded|hit|over)\s+(?:its|the|your)\s+usage\s+limit|not\s+(?:be\s+)?applied|(?:can['’]?t|cannot|could\s*n['’]?o?t|unable\s+to)\s+(?:be\s+)?(?:apply|applied|use|used|find|found|redeem|combine|combined)|does\s*n['’]?o?t\s+exist|doesn['’]t\s+(?:exist|apply)|not\s+(?:found|recogni[sz]ed|eligible|applicable|available|active)|no\s+longer|minimum|enter\s+a\s+valid|incorrect|unknown\s+(?:code|coupon)|ung[uü]ltig|invalide|no\s+(?:es\s+)?v[aá]lido|non\s+valido|ongeldig|nieprawid[lł]owy)/i;
 const ACCEPT_RE = /\b(?:applied|added|redeemed|success|activated|you\s+(?:saved?|get))\b/i;
 const BUSY_RE = /\b(?:applying|loading|please\s+wait|processing|updating)\b/i;
 

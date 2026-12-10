@@ -104,6 +104,15 @@ refuses it unless the user allowed sharing with that provider (2026-10-16). Erro
 to the user never include provider response bodies. No new recipient beyond the
 vendors above.
 
+Prompt caching (2026-12-10): chat and Scout mode requests to Anthropic mark the
+start of the prompt (tools, instructions, the conversation so far) for
+Anthropic's prompt cache, so a follow-up or the next step is cheaper and
+faster. The same data goes to the same provider as before; Anthropic keeps the
+cached prompt start for about 5 minutes under the user's account terms. Find
+coupons requests do not use it. A busy provider (rate limit, overloaded, server
+error, dropped connection) is asked again at most twice with the identical
+request, only before any part of an answer arrived (`src/providers/retry.ts`).
+
 Not collected: analytics, crash telemetry, advertising IDs, cookies set by
 Scout for Safari. Any addition needs a new row and owner approval first.
 

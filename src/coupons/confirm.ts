@@ -120,7 +120,8 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
   if (sameDocument(step.url, input.from.url)) return notChecked("no_page");
   input.onPage?.(step.url);
   // The checkout can be on another site (shop.app, a payment host): the same block rules as the run's own tab.
-  if (input.blocked && (await input.blocked().catch(() => null))) return notChecked("blocked");
+  // A check that fails counts as blocked: a safety check never fails open.
+  if (input.blocked && (await input.blocked().catch(() => "blocked"))) return notChecked("blocked");
   if (input.stopped()) return notChecked("stopped");
 
   // The order summary can draw a moment after the page: read a few times until the winner shows.
@@ -194,6 +195,7 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
     return line ?? Math.round((tester.baseline - total) * 100) / 100;
   };
 
+  if (input.stopped()) return notChecked("stopped");
   const first = await put(best.code);
   trace("coupons:confirm try 0 " + (first.total !== null ? "ok" : first.said ? "refused" : "none"));
   if (first.total !== null) {

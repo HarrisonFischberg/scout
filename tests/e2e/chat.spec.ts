@@ -254,7 +254,9 @@ test("a failed answer offers Try again, which asks again once", async ({ page })
   await page.getByLabel("Ask about this page").fill("How much is the widget?");
   await page.getByRole("button", { name: "Send" }).click();
   const log = page.getByRole("log", { name: "Conversation" });
-  await expect(log.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
+  // The two automatic retries wait up to about 4.5 s between them.
+  await expect(log.getByRole("button", { name: "Copy diagnostics" })).toBeVisible({ timeout: 15_000 });
+  expect(calls).toBe(3);
   await log.getByRole("button", { name: "Try again" }).click();
   await expect(log.getByText("with free shipping.")).toBeVisible();
   await expect(log.locator(".msg.error")).toHaveCount(0);
