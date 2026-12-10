@@ -30,7 +30,7 @@ import { fromWire } from "./server/protocol";
 import type { ToolDecision, ToolResult } from "./tools/host";
 import { ALL_SITES, PAGE_BUTTON_KEY, pageButtonOffered, parsePageButton, platformOs, reachText, type PageButton } from "./panel/edge";
 import { DraftSaver, loadDraft, saveDraft } from "./panel/draft";
-import { conversationForTab, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
+import { conversationForTab, newConversationId, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
 import { summarizeChats, whenText } from "./chat/list";
 import { Consent, ensureConsent, gatedFetch } from "./settings/consent";
 import { createProvider, textOf, type ChatMessage, type Effort, type ProviderClient, type Usage } from "./providers";
@@ -3265,9 +3265,10 @@ async function main(): Promise<void> {
     if (couponRun) sendCouponAway(conv, couponRun.ask ? "ask" : "running");
     clearThread();
     if (storage) {
-      void startNewConversation(storage, tab.id, Date.now(), tab.incognito)
-        .then((next) => (conv = next))
-        .catch(() => undefined);
+      // The new chat's id is set at once, so a question sent before the save lands goes to the new chat, not the old one.
+      const now = Date.now();
+      conv = newConversationId(now);
+      void reopenConversation(storage, tab.id, conv, now, tab.incognito).catch(() => undefined);
     }
     status.textContent = session ? "New chat." : status.textContent;
     trace("conversation:new");

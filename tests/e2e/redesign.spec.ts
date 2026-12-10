@@ -162,9 +162,13 @@ test("the conversation is saved and comes back when the popup reopens; New chat 
   await expect(log.getByText("How much is the widget?")).toBeVisible();
   await expect(log.getByText("The widget costs")).toBeVisible();
 
+  const tabState = () => page.evaluate(() => JSON.stringify((globalThis as unknown as { __fake: { data: { tabState?: unknown } } }).__fake.data.tabState));
+  const before = await tabState();
   await page.getByRole("button", { name: "New chat" }).click();
   await expect(log.getByText("How much is the widget?")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  // The new chat is saved in the background; a reload before that save lands shows the old chat, as closing the panel at that instant would.
+  await expect.poll(tabState).not.toBe(before);
   await page.reload();
   await expect(page.getByRole("log").getByText("How much is the widget?")).toHaveCount(0);
 });
