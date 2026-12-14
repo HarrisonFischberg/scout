@@ -34,6 +34,7 @@ Both are release builds (no debug-only code; the on-device debug log is included
 > - Ask questions about what you're reading
 > - Compare information across your open tabs
 > - Let Scout mode click, type and fill out forms for you, with a stop button always on screen
+> - Save workflows: describe a task you repeat, review the steps Scout drafts, run it again, or schedule it hourly, daily, on weekdays or weekly while the browser is open
 > - Find coupon codes at checkout and try them for you
 >
 > Bring your own key: Scout uses your Anthropic or OpenAI API key, and you pay your provider directly for what you use. Scout shows an estimated cost after each answer.
@@ -54,7 +55,8 @@ Both are release builds (no debug-only code; the on-device debug log is included
 | --- | --- |
 | `activeTab` | Read the page the user asks about when they click Scout. |
 | `tabs` | Show the titles of open tabs so the user can attach them to a question, and follow the tab Scout mode is working in. |
-| `storage` | Keep settings, chat history (user-controlled, 7 days by default) and the user's API key locally on this computer. |
+| `storage` | Keep settings, chat history (user-controlled, 7 days by default), saved workflows and their schedules, and the user's API key locally on this computer. |
+| `alarms` | Wake once a minute while the user has a scheduled workflow, to start it at the time the user set. No alarm exists when nothing is scheduled. |
 | `scripting` | Read the page text the user asks about, and click or type on the page when the user starts Scout mode or Find coupons. |
 | Host permissions (optional, `http://*/*`, `https://*/*`) | Asked for only when the user turns on site access, so Scout can read pages and other tabs the user attaches, and test coupon codes in the store's own cart. |
 

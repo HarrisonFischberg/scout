@@ -1,0 +1,15 @@
+Meet the new Scout.
+
+We've redesigned Scout to make browsing smarter, faster, and easier.
+
+• A cleaner new look with quick actions that match the page you're on.
+• Smarter coupon discovery and discount testing.
+• Workflows: describe what you want and Scout drafts the steps for you to review, edit and save. Ten templates are included.
+• Schedule a workflow to run hourly, daily, on weekdays or weekly while Safari is open.
+• Compare information across multiple tabs.
+• Improved page and YouTube summaries.
+• Faster startup and smoother performance on iPhone and iPad.
+• Long answers no longer jump to the bottom while you read, with a button to jump to the latest text.
+• Many reliability, accessibility and stability improvements.
+
+Scout is ready to do more for you, right inside Safari.
