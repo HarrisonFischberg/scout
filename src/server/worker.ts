@@ -4,9 +4,10 @@
 // through content scripts injected on demand. The background script registers
 // the request handlers and hands each panel port to attachChatPort for
 // streaming answers and task events.
-import { envelope, PANEL_EVENTS, checkSchema, type Envelope, type MessageSender, type SenderKind } from "../bridge/messages";
+import { draftWorkflow } from "../workflows/draft";
+import { BridgeError, envelope, PANEL_EVENTS, checkSchema, type Envelope, type MessageSender, type SenderKind } from "../bridge/messages";
 import type { PortLike } from "../bridge/port";
-import { CONTENT_HANDLER, OVERLAY_HANDLER, type ContentRequest, type OverlayRequest } from "../content-api";
+import { CONTENT_HANDLER, OVERLAY_HANDLER, type ContentRequest } from "../content-api";
 import { callInjected } from "../content-call";
 import { extractPage, type RawPage } from "../context/extract";
 import { loadVideo, pageFetch, videoPageText, youtubeVideoId, type FetchInit, type FetchResult } from "../context/youtube";
@@ -28,6 +29,7 @@ import { offeredTools, type ToolStatus } from "../tools/registry";
 import { DEV_MOCK_KEY, mockServerUrl } from "./dev";
 import { ScoutServer, type SharedRef } from "./engine";
 import { toWire } from "./protocol";
+import { pageOverlay } from "./page-overlay";
 import { TaskHost } from "./task-host";
 import { CouponHost } from "./coupon-host";
 import { allowBrowserPages, quietBrowser, tabCouponPage } from "../coupons/tab-page";
@@ -238,11 +240,12 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
   });
 
   // ---------- Part 3: Scout mode ----------
+  const overlay = pageOverlay((tabId, req) => callInjected(tabId, "overlay.js", OVERLAY_HANDLER, req));
   const taskHost = new TaskHost({
     storage,
     tab,
     content: (tabId, req: ContentRequest) => callInjected(tabId, "content.js", CONTENT_HANDLER, req),
-    overlay: (tabId, req: OverlayRequest) => callInjected(tabId, "overlay.js", OVERLAY_HANDLER, req),
+    overlay: overlay.update,
     capture: toolDeps.capture,
     navigate: (tabId, url) => navigateTab(tabId, url),
     access,
@@ -281,7 +284,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     allowBrowser: allowBrowserPages,
     ...(storage ? { storage } : {}),
     ...((options.progress ?? storage) ? { progress: (options.progress ?? storage)! } : {}),
-    overlay: (tabId, req: OverlayRequest) => callInjected(tabId, "overlay.js", OVERLAY_HANDLER, req),
+    overlay: overlay.update,
     save: async (e) => {
       if (!storage) return;
       const { retention } = await loadSettings(storage);
@@ -313,7 +316,10 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
       await (options.openPanel ?? (async () => undefined))().catch(() => undefined);
       return { ok: true, opened: true };
     },
-    "task.start": (p: { tab_id: number; goal: string; conv?: string; source?: "panel" | "chat" }) => taskHost.start(p),
+    "task.start": async (p: Parameters<TaskHost["start"]>[0]) => {
+      if (couponHost.running(p.tab_id)) throw new BridgeError("blocked-by-user", "Wait for Find coupons to finish.");
+      return taskHost.start(p);
+    },
     "task.control": (p: { task_id: string; command: "stop" }, sender: { kind: SenderKind; raw: MessageSender }) => {
       // The overlay toast's Stop during a coupon run ("coupons:<tab>").
       const coupons = /^coupons:(\d+)$/.exec(p.task_id);
@@ -321,9 +327,14 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
       return taskHost.control(p, sender);
     },
     "task.decide": (p: { task_id: string; prompt_id: string; decision: "once" | "always" | "deny" }) => taskHost.decide(p),
+    "workflow.draft": async (p: { provider: Provider; model: string; description: string }) =>
+      draftWorkflow(await provider(p.provider, p.model), p.model, p.description),
+    "task.workflows": () => taskHost.workflows(),
+    "task.pauseAfterStep": (p: { task_id: string }) => taskHost.pauseAfterStep(p.task_id),
     "task.status": (p: { tab_id: number }) => taskHost.status(p.tab_id),
-    "context.read": async (p: { current_tab?: number; attached: number[]; include_current: boolean }) => {
+    "context.read": async (p: { current_tab?: number; attached: number[]; selected?: { id: number; url: string }[]; include_current: boolean }) => {
       const deps = await gatherDeps();
+      if (p.selected) deps.expectedUrls = new Map(p.selected.map((t) => [t.id, t.url]));
       const current = p.include_current && p.current_tab !== undefined && deps.access.readCurrent ? [p.current_tab] : [];
       const reads = await readTabs([...current, ...p.attached], deps);
       return {
@@ -386,6 +397,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
   /** Streams answers and task events to one panel port: subscribe on request, unsubscribe when the port closes. */
   function attachChatPort(port: Pick<PortLike, "postMessage" | "onDisconnect">): (env: Envelope) => boolean {
     const subs = new Map<string, () => void>();
+    let watchedTab: number | undefined;
     let unwatch: (() => void) | null = null;
     port.onDisconnect.addListener(() => {
       for (const off of subs.values()) off();
@@ -395,13 +407,17 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     });
     return (env) => {
       if (env.type === "task.watch" && !checkSchema(PANEL_EVENTS["task.watch"], env.payload)) {
-        unwatch?.();
         const tabId = (env.payload as { tab_id: number }).tab_id;
+        if (tabId === watchedTab) return true;
+        unwatch?.();
+        watchedTab = tabId;
+        const offOverlay = overlay.watch(tabId);
         const offTask = taskHost.watch(port, tabId);
         const offCoupons = couponHost.watch(port, tabId);
         unwatch = () => {
           offTask();
           offCoupons();
+          offOverlay();
         };
         return true;
       }

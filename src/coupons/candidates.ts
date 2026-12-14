@@ -95,21 +95,24 @@ export function scoreCandidate(c: CouponCandidate, m?: MerchantNames): number {
 /** One entry per code, best origin kept, evidence merged, best-supported first (ties keep the given order). */
 export function mergeCandidates(...groups: CouponCandidate[][]): CouponCandidate[] {
   const byCode = new Map<string, CouponCandidate>();
+  const sources = new Map<string, Set<string>>();
   for (const c of groups.flat()) {
     const code = normalizeCode(c.code);
     if (!code || !c.sourceUrl) continue;
     const prev = byCode.get(code);
     if (!prev) {
       byCode.set(code, { ...c, code, sources: 1 });
+      sources.set(code, new Set([c.sourceUrl]));
       continue;
     }
-    const sameUrl = prev.sourceUrl === c.sourceUrl;
+    const urls = sources.get(code)!;
+    urls.add(c.sourceUrl);
     const better = RANK[c.origin] < RANK[prev.origin];
     const merged: CouponCandidate = better ? { ...prev, ...c, code } : { ...prev };
     if (!merged.context && c.context) merged.context = c.context;
     if (!merged.conditions && c.conditions) merged.conditions = c.conditions;
     if (!merged.sourceTitle && c.sourceTitle) merged.sourceTitle = c.sourceTitle;
-    merged.sources = (prev.sources ?? 1) + (sameUrl ? 0 : 1);
+    merged.sources = urls.size;
     byCode.set(code, merged);
   }
   return [...byCode.values()];

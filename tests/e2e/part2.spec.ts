@@ -145,7 +145,7 @@ test("an unknown tool is rejected with schema-error and logged", async ({ page }
 
 test("a question about the current page uses only that tab; read_page of another tab is refused", async ({ page }) => {
   await openPopup(page);
-  await ask(page, 'Compare [mock:tool=read_page {"tab_id":2}]');
+  await ask(page, 'Compare this page [mock:tool=read_page {"tab_id":2}]');
   await expect(lastAnswer(page)).toContainText("The read_page tool answered with status blocked-by-user.");
   expect((await calls(page)).scripts).toEqual([1]);
   // The answer does not list what was shared (owner, 2026-10-18).
@@ -281,7 +281,7 @@ test("the next question can be typed while an answer streams, and sends after", 
 
 test("answers render tables, code with a Copy button, math, and numbered sources", async ({ page }) => {
   await openPopup(page);
-  await ask(page, "Show me everything");
+  await ask(page, "Show me everything on this page");
   const answer = lastAnswer(page);
   await expect(answer.locator("table")).toContainText("Widget");
   await expect(answer.getByRole("button", { name: "Copy code (js)" })).toBeVisible();
@@ -320,7 +320,7 @@ const copied = (page: Page): Promise<string[]> => page.evaluate(() => (globalThi
 test("a finished answer has Copy, Share, ratings, Branch, its sources, and source cards", async ({ page }) => {
   await stubClipboard(page);
   await openPopup(page);
-  await ask(page, "Show me everything");
+  await ask(page, "Show me everything on this page");
   const answer = lastAnswer(page);
   const actions = answer.getByRole("group", { name: "Answer actions" });
   await expect(actions).toBeVisible();
@@ -342,7 +342,7 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
 
   await actions.getByRole("button", { name: "Share answer" }).click();
   await expect(page.locator("#status")).toContainText("the question and answer were copied");
-  expect((await copied(page))[1]).toMatch(/^Show me everything\n\nThis is a/);
+  expect((await copied(page))[1]).toMatch(/^Show me everything on this page\n\nThis is a/);
 
   const good = actions.getByRole("button", { name: "Good answer" });
   const bad = actions.getByRole("button", { name: "Bad answer" });
@@ -364,7 +364,7 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
 
 test("Branch starts a new chat from an earlier answer, keeping its sources", async ({ page }) => {
   await openPopup(page);
-  await ask(page, "First question");
+  await ask(page, "First question about this page");
   await expect(lastAnswer(page).getByRole("group", { name: "Answer actions" })).toBeVisible();
   await ask(page, "Second question");
   await expect(page.getByRole("log").locator(".msg.assistant")).toHaveCount(2);
@@ -372,7 +372,7 @@ test("Branch starts a new chat from an earlier answer, keeping its sources", asy
 
   await page.getByRole("log").locator(".msg.assistant").first().getByRole("button", { name: "Branch from this answer" }).click();
   await expect(page.locator("#status")).toContainText("Branched into a new chat");
-  await expect(page.getByRole("log").locator(".msg.user")).toHaveText(["First question"]);
+  await expect(page.getByRole("log").locator(".msg.user")).toHaveText(["First question about this page"]);
   await expect(page.getByRole("log").locator(".msg.assistant")).toHaveCount(1);
   await expect(lastAnswer(page).locator("a.cite").first()).toHaveText("shop");
   await expect(lastAnswer(page).getByRole("button", { name: "1 source" })).toBeVisible();
@@ -382,7 +382,7 @@ test("Branch starts a new chat from an earlier answer, keeping its sources", asy
   const convs = [...new Set(history.map((e) => e.conv))];
   expect(convs).toHaveLength(2);
   const branch = history.filter((e) => e.conv === convs[1]);
-  expect(branch.map((e) => e.question)).toEqual(["First question"]);
+  expect(branch.map((e) => e.question)).toEqual(["First question about this page"]);
   expect(branch[0]?.sources).toEqual([{ url: "https://shop.test/a", title: "Test shop", kind: "page" }]);
 
   await ask(page, "Third question");

@@ -65,7 +65,7 @@ const copied = (page: Page): Promise<string> =>
 
 test("an error offers Copy diagnostics and the report is the Actual behavior", async ({ page }) => {
   await openPopup(page);
-  await page.getByLabel("Ask about this page").fill("What does the widget cost?");
+  await page.getByLabel("Ask about this page").fill("What does the widget on this page cost?");
   await page.getByRole("button", { name: "Send" }).click();
   const err = page.getByRole("log").locator(".msg.error", { hasText: "The API key was rejected." });
   await expect(err).toBeVisible();
@@ -85,7 +85,7 @@ test("an error offers Copy diagnostics and the report is the Actual behavior", a
   expect(report).not.toContain(KEY);
   expect(report).not.toContain("SECRET-PAGE-TEXT");
   expect(report).not.toContain("session=abc");
-  expect(report).not.toContain("What does the widget cost?");
+  expect(report).not.toContain("What does the widget on this page cost?");
 });
 
 // Owner request 2026-11-08: Settings has "Send Debug Logs to support@rarecreatures.app" with a note field
@@ -95,7 +95,7 @@ test("Send Debug Logs opens an email to support with the note and the debug log"
   await page.evaluate(() => {
     window.open = ((u: string) => void ((window as unknown as { __opened?: string }).__opened = u)) as unknown as typeof window.open;
   });
-  await page.getByLabel("Ask about this page").fill("What does the widget cost?");
+  await page.getByLabel("Ask about this page").fill("What does the widget on this page cost?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("The API key was rejected.")).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -113,7 +113,7 @@ test("Send Debug Logs opens an email to support with the note and the debug log"
   expect(body).toContain('- Outcome: error — "The API key was rejected.');
   expect(body).not.toContain(KEY);
   expect(body).not.toContain("SECRET-PAGE-TEXT");
-  expect(body).not.toContain("What does the widget cost?");
+  expect(body).not.toContain("What does the widget on this page cost?");
   expect(await copied(page)).toBe(body);
   await expect(page.getByLabel("What went wrong?")).toHaveValue("");
   await expect(send).toBeDisabled();
@@ -132,7 +132,7 @@ test("the old debug-log controls are gone from Settings", async ({ page }) => {
 // log: every run's steps, uncaught errors, and the setup.
 test("the + menu copies the full debug log with unexpected errors and setup", async ({ page }) => {
   await openPopup(page);
-  await page.getByLabel("Ask about this page").fill("What does the widget cost?");
+  await page.getByLabel("Ask about this page").fill("What does the widget on this page cost?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("The API key was rejected.")).toBeVisible();
   // An uncaught error in the panel lands in the log.

@@ -6,7 +6,7 @@
 // shows its action log, Stop, and the sensitive-action confirmation
 // (Stop is the composer's button), and the Permissions screen in Settings.
 import { classifyQuestion, pageWords, type QuestionScope } from "./chat/intent";
-import { EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
+import { COMPARE_QUESTION, EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
 import { chipSources, renderMarkdown } from "./chat/markdown";
 import { answerText, fillSourceCard, linkHref, savedUrl, siteIcon, siteName, type Source } from "./chat/sources";
 import { ConversationStore, type StoredMessage } from "./chat/store";
@@ -24,6 +24,8 @@ import { toolLabel } from "./panel/attach";
 import { IMAGES_NEED_KEY, describeImages, historyText, messageThumbs, questionFor, type PastedImage } from "./chat/images";
 import { cutAt, nextShown } from "./panel/typing";
 import { hostOf, loadPageAccess, screenshotDecision } from "./permissions/gate";
+import { workflowPicker, type ActiveWorkflows } from "./panel/workflows";
+import type { WorkflowRun } from "./workflows/library";
 import type { TaskView } from "./server/task-host";
 import { DEV_MOCK_KEY, DEV_MOCK_URL, mockServerUrl } from "./server/dev";
 import { fromWire } from "./server/protocol";
@@ -37,7 +39,7 @@ import { createProvider, textOf, type ChatMessage, type Effort, type ProviderCli
 import { checkKey, looksLikeKey } from "./providers/keytest";
 import { isKeyProblem } from "./providers/errors";
 import { APPLE_MODEL, APPLE_MODEL_LABEL, APPLE_UNAVAILABLE_TEXT, appleGenerate, appleStatus, createApple, type AppleStatus } from "./providers/apple";
-import { INSTAGRAM_SUMMARY_PROMPT, siteIconUrl, siteStarterLabel, suggestionsFor, VIDEO_SUMMARY_PROMPT } from "./panel/suggestions";
+import { INSTAGRAM_SUMMARY_PROMPT, shoppingSite, siteIconUrl, siteStarterLabel, suggestionsFor, VIDEO_SUMMARY_PROMPT } from "./panel/suggestions";
 import { readsInstagramPost } from "./context/instagram";
 import { seekVideo, youtubeVideoId } from "./context/youtube";
 import { readingStep, stepText, waitingStep } from "./chat/steps";
@@ -56,7 +58,7 @@ import { dockComposer } from "./panel/dock";
 import { hintedProvider, KEY_HINT_KEY, parseKeyHint, sameHint, type KeyHint } from "./panel/warm";
 import { isStandalone, openStandalone } from "./panel/standalone";
 import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, LOOKS, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
-import { EFFORT_LABEL, effortForId, loadModelList, withModel, type ModelInfo } from "./providers/models";
+import { EFFORT_LABEL, effortForId, initialModels, MODEL_CACHE_KEY, loadModelList, withModel, type ModelInfo } from "./providers/models";
 import {
   appendHistory,
   clearHistory,
@@ -345,7 +347,7 @@ const lookCache = pageCache();
 const TOUCH = matchMedia("(pointer: coarse)").matches;
 const HOME_LOOK = defaultLook(TOUCH);
 /** The question box hint on every device (owner 2026-10-19). */
-const ASK_HINT = "What can Scout help with today?";
+const ASK_HINT = "Ask anything…";
 applyLook(document, cachedLook(lookCache, HOME_LOOK));
 
 async function main(): Promise<void> {
@@ -389,6 +391,22 @@ async function main(): Promise<void> {
 
   const storage: StorageArea | undefined = browser.storage?.local;
 
+  // Start independent Safari bridges in the same turn. Only the draft and
+  // conversation depend on the tab identity. Never cache keys in web storage.
+  const none = {} as Record<string, unknown>;
+  const prefs = storage ? storage.get([
+    LOOK_KEY, KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY, MODEL_CACHE_KEY,
+    ...(__SCOUT_DEBUG__ ? [DEV_MOCK_KEY] : []),
+  ]).catch(() => none) : Promise.resolve(none);
+  const tabRead = activeTab();
+  const convRead = tabRead.then(t => storage ? conversationForTab(storage, t.id, Date.now(), t.incognito).catch(() => "") : "");
+  const draftRead = tabRead.then(t => storage ? loadDraft(storage, tabKey(t.id), Date.now()).catch(() => "") : "");
+  diag = new Diagnostics(storage);
+  const diagnosticsRead = diag.load();
+  const checkApple = (): Promise<AppleStatus> => TARGET === "safari" ? appleStatus(nativeSend) : Promise.resolve({ available: false, reason: "not_safari" });
+  let firstKeys: Promise<SavedKeys> | null = readKeys();
+  const firstApple = checkApple();
+
   // ---------- Look (Settings > Look) ----------
   const lookInputs: HTMLInputElement[] = [];
   function showLook(id: LookId): void {
@@ -429,8 +447,7 @@ async function main(): Promise<void> {
   }
   showLook(parseLook(document.documentElement.dataset.look, HOME_LOOK));
   if (storage) {
-    void storage
-      .get(LOOK_KEY)
+    void prefs
       .then(async (got) => {
         // No saved look (never chosen, or Delete all data) is the default, whatever the cache says.
         showLook(parseLook(got[LOOK_KEY], HOME_LOOK));
@@ -445,23 +462,19 @@ async function main(): Promise<void> {
       .catch(() => undefined);
   }
   const keychain = createKeychain(nativeSend);
-  // Started now so the Keychain reads run while the rest of the panel loads;
-  // the first connect() uses them, later ones read again.
-  let firstKeys: Promise<SavedKeys> | null = readKeys();
   let settings = parseSettings(undefined);
   // Everything the panel needs before it can show anything, read at once
   // rather than one after another: each storage call is slow on a phone
   // that just started Safari (owner request 2026-10-18).
   // Permission to share with each AI provider (src/settings/consent.ts). Every
   // provider request goes through providerFetch, which refuses one without it.
-  const none = {} as Record<string, unknown>;
   const [loaded, consent, tab, early] = await Promise.all([
     storage ? loadSettings(storage).catch(() => settings) : settings,
     Consent.load(storage),
     // Private Browsing works like a regular tab (owner request 2026-10-17); its
     // chats are deleted from history when the tab closes (src/panel/state.ts).
-    activeTab(),
-    storage ? storage.get([KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY]).catch(() => none) : none,
+    tabRead,
+    prefs,
   ]);
   settings = loaded;
   /** Saved with each answer to title the chat in the chats menu (host only). */
@@ -478,15 +491,17 @@ async function main(): Promise<void> {
     }
   });
 
+  const pageTools = el("page-tools");
+  const pageActions = el("page-actions");
+  const domain = hostOf(tab.url ?? "")?.replace(/^www\./, "") ?? "This page";
+  el("page-domain").textContent = domain;
+
   // ---------- Per-tab conversation and the worker port ----------
   // Answers stream from the Scout server in the worker over this port (Part 2).
   // After a reconnect, every unfinished answer is resubscribed from the last
   // event the panel has, so nothing is shown twice.
   const store = new ConversationStore();
-  // Read alongside the model lists below.
-  const convRead = storage ? conversationForTab(storage, tab.id, Date.now(), tab.incognito).catch(() => "") : Promise.resolve("");
   let conv = "";
-  const draftRead = storage ? loadDraft(storage, tabKey(tab.id), Date.now()).catch(() => "") : Promise.resolve("");
   let port: PanelPort | null = null;
   if (browser.runtime.connect && tab.id !== undefined) {
     const tabId = tab.id;
@@ -508,14 +523,14 @@ async function main(): Promise<void> {
   }
   window.addEventListener("pagehide", () => port?.close());
   // Mac: a panel Safari has hidden closes itself, so the Scout button opens a fresh one (src/panel/dismiss.ts).
-  if (!STANDALONE && !matchMedia("(pointer: coarse)").matches) closeWhenHidden(document, () => window.close(), trace);
+  if (!STANDALONE && !matchMedia("(pointer: coarse)").matches) closeWhenHidden(document, () => {
+    // Safari can retain the hidden popup without firing pagehide.
+    port?.close();
+    window.close();
+  }, trace);
 
-  // Cached or built-in model lists, so names and effort support are known
-  // before Settings is opened. No network call here. The debug log loads in
-  // the same round (every build since 2026-10-24: owner decision).
-  const mockRead = __SCOUT_DEBUG__ && storage ? storage.get(DEV_MOCK_KEY).catch(() => none) : Promise.resolve(none);
+  for (const provider of ["anthropic", "openai"] as const) rememberModels(provider, initialModels(early, provider));
   {
-    diag = new Diagnostics(storage);
     watchCrashes(window, storage, "panel");
     void loadButtonFailures(storage).then((f) => (buttonFailures = f));
     void loadCrashes(storage).then((c) => (crashes = c));
@@ -525,11 +540,7 @@ async function main(): Promise<void> {
       if (BUTTON_KEY in changes) buttonFailures = parseButtonFailures(changes[BUTTON_KEY]?.newValue);
     });
   }
-  [conv] = await Promise.all([
-    convRead,
-    diag?.load(),
-    ...(["anthropic", "openai"] as const).map(async (p) => rememberModels(p, (await loadModelList(storage, p, null, providerFetch, Date.now())).models)),
-  ]);
+  [conv] = await Promise.all([convRead, diagnosticsRead]);
 
   let session: Session | null = null;
   /**
@@ -576,8 +587,7 @@ async function main(): Promise<void> {
     // Answers from the local mock server (scripts/mock-scout-server.mjs) instead of Anthropic.
     if (__SCOUT_DEBUG__) {
       const diagMock = el<HTMLInputElement>("diag-mock");
-      const mockSet = await mockRead;
-      diagMock.checked = typeof mockSet[DEV_MOCK_KEY] === "string";
+      diagMock.checked = typeof early[DEV_MOCK_KEY] === "string";
       diagMock.addEventListener("change", () => {
         void storage?.set({ [DEV_MOCK_KEY]: diagMock.checked ? DEV_MOCK_URL : null }).then(async () => {
           await connect();
@@ -621,9 +631,15 @@ async function main(): Promise<void> {
   let lastTop = 0;
   const scrollToEnd = (): void => {
     atBottom = true;
+    jumpLatest.hidden = true;
     thread.scrollTop = thread.scrollHeight;
     pinnedTop = lastTop = thread.scrollTop;
   };
+  const jumpLatest = el<HTMLButtonElement>("jump-latest");
+  jumpLatest.addEventListener("click", () => {
+    scrollToEnd();
+    if (!TOUCH) question.focus({ preventScroll: true });
+  });
   const followEnd = (): void => {
     if (atBottom) scrollToEnd();
   };
@@ -640,6 +656,7 @@ async function main(): Promise<void> {
     // content leaves the gap at 0 and keeps the pin.
     if (up && gap > 1) atBottom = false;
     else if (!up && gap < 24) atBottom = true;
+    jumpLatest.hidden = gap < 24 || atBottom;
   });
   // Unpin as soon as the user starts scrolling up, before the next typed
   // frame can scroll the thread back down under their finger or wheel.
@@ -1014,7 +1031,7 @@ async function main(): Promise<void> {
     empty.hidden = !(session || connecting) || log.childElementCount > 0 || busyCards;
     // "Your key works" greets the first new chat only.
     if (log.childElementCount > 0) el("key-works").hidden = true;
-    // On iPhone the starters live in the docked composer (src/panel/dock.ts).
+    pageTools.hidden = STANDALONE || empty.hidden;
     document.documentElement.toggleAttribute("data-chat-empty", !empty.hidden);
     siteSuggestions.hidden = empty.hidden || !siteSuggestions.childElementCount;
   }
@@ -1049,8 +1066,10 @@ async function main(): Promise<void> {
   }
 
   function clearThread(): void {
+    clearTabs();
     store.clear();
     views.clear();
+    jumpLatest.hidden = true;
     turns.length = 0;
     hideSourceCard();
     log.replaceChildren();
@@ -1082,10 +1101,10 @@ async function main(): Promise<void> {
     if (record) startRun("startup", { provider: settings.provider, model: settings.model });
     else current = disabledRun;
     // Asked alongside the Keychain read: chat uses Apple's model with or without a key.
-    const appleCheck: Promise<AppleStatus> = TARGET === "safari" ? appleStatus(nativeSend) : Promise.resolve({ available: false, reason: "not_safari" });
-    // Read again on every connect, so a switch turned off in another Scout
-    // window (or before an update) is never lost to a stale copy here.
-    const appleRead = storage
+    const first = firstKeys !== null;
+    const appleCheck = first ? firstApple : checkApple();
+    // Later reconnects must pick up changes made in Settings.
+    const appleRead = storage && !first
       ? storage.get(APPLE_FIRST_KEY).then((g) => (appleFirstOn = g[APPLE_FIRST_KEY] !== false)).catch(() => appleFirstOn)
       : Promise.resolve(appleFirstOn);
     const keys = await (firstKeys ?? readKeys());
@@ -1138,7 +1157,7 @@ async function main(): Promise<void> {
     // Debug builds: Find coupons also uses the local mock server when it is on (the worker does the same for tasks).
     let mockUrl: string | null = null;
     if (__SCOUT_DEBUG__ && storage && found.settings.provider === "anthropic") {
-      mockUrl = mockServerUrl((await storage.get(DEV_MOCK_KEY).catch(() => ({}) as Record<string, unknown>))[DEV_MOCK_KEY]);
+      mockUrl = mockServerUrl((first ? early : await storage.get(DEV_MOCK_KEY).catch(() => none))[DEV_MOCK_KEY]);
     }
     session = {
       settings: found.settings,
@@ -1181,6 +1200,7 @@ async function main(): Promise<void> {
   function setMode(next: Mode): void {
     for (const i of modeInputs) i.checked = i.value === next;
     syncSegmented(modeInputs);
+    el("compare-tabs").hidden = next !== "chat" || STANDALONE;
     modeChip.hidden = next !== "scout";
     question.placeholder = next === "scout" ? "Tell Scout what to do" : ASK_HINT;
     send.setAttribute("aria-label", next === "scout" ? "Start task" : "Send");
@@ -1226,6 +1246,7 @@ async function main(): Promise<void> {
 
   function closePlus(focusButton = false): void {
     plusMenu.hidden = true;
+    pageActions.inert = false;
     plus.setAttribute("aria-expanded", "false");
     if (focusButton) plus.focus();
   }
@@ -1233,6 +1254,7 @@ async function main(): Promise<void> {
     closeModelMenu();
     const open = plusMenu.hidden;
     plusMenu.hidden = !open;
+    pageActions.inert = !!open;
     plus.setAttribute("aria-expanded", String(open));
     if (open) plusMenu.querySelector<HTMLButtonElement>("button")?.focus();
   });
@@ -1452,8 +1474,7 @@ async function main(): Promise<void> {
     // The ask box stays editable while Scout answers, so the next question can
     // be typed; ask() and runTask() hold Enter until the answer ends (owner, 2026-10-25).
     for (const i of modeInputs) i.disabled = busy;
-    for (const c of empty.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
-    for (const c of siteSuggestions.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
+    for (const c of pageActions.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
     if (busy && document.activeElement !== question) stop.focus();
     else if (!matchMedia("(pointer: coarse)").matches) question.focus();
   }
@@ -1464,10 +1485,11 @@ async function main(): Promise<void> {
   // ---------- Attached tabs (Part 2, spec 6): only tabs the user picks ----------
   // Picked by typing @, shown as chips above the field,
   // and sent with every question until removed. Nothing else is read.
-  const { loadTabs, closeMentions, mentionKey } = tabPicker({
+  const { clearTabs, loadTabs, closeMentions, mentionKey } = tabPicker({
     question,
     status,
     attached,
+    closePlus,
     listTabs,
     enabled: () => mode() === "chat" && !STANDALONE,
     autosize,
@@ -1546,6 +1568,10 @@ async function main(): Promise<void> {
     /** The pending animation frame of the reveal, if any. */
     typing: number | null;
     typedAt: number;
+    /** Once the opening reaches the top, follow only after an explicit jump. */
+    reading?: boolean;
+    finishRate?: number;
+    painted?: number;
     /** A Summarize starter, for the step wording. */
     summary?: boolean;
     /** The panel's own step (reading the page, then waiting); a step the server reports wins. */
@@ -1571,13 +1597,24 @@ async function main(): Promise<void> {
     const m = store.get(id);
     if (!v || !m) return;
     const text = v.prefix + m.text;
-    // A stopped or failed answer shows what arrived at once.
-    if (m.stopped || m.status === "error") v.shown = text.length;
+    // Ease out a final buffered burst instead of replacing a few words with
+    // several screens of text in a single frame. Short replies finish at once.
+    if (v.closed && text.length - v.shown > 120) v.finishRate ??= (text.length - v.shown) / 650;
+    if ((v.closed && !v.finishRate) || m.stopped || m.status === "error" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (v.typing !== null) cancelAnimationFrame(v.typing);
+      v.typing = null;
+      v.shown = text.length;
+    }
     const cut = cutAt(text, v.shown);
     if (cut < text.length && v.typing === null) {
-      v.typedAt = performance.now();
+      if (!v.typedAt) v.typedAt = performance.now();
       v.typing = requestAnimationFrame((t) => typeOn(id, t));
     }
+    if (cut >= text.length) v.typedAt = 0;
+    // Multiple deltas can arrive between paints. Rebuilding the same Markdown
+    // on every event is particularly expensive on iPhone.
+    if (cut > 0 && cut === v.painted && cut < text.length) return;
+    v.painted = cut;
     const visible = text.slice(0, cut);
     if (visible) renderMarkdown(document, v.bubble, visible, { sources: allSources(v, m) });
     else if (m.status === "error" || m.status === "complete") v.bubble.textContent = "";
@@ -1596,7 +1633,20 @@ async function main(): Promise<void> {
       const askKey = byApple ? () => void ask(v.question, { redoOf: { bubble: v.bubble, answer: text } }) : undefined;
       v.bubble.appendChild(answerActions(v.bubble, { question: v.question, answer: text, sources: allSources(v, m) }, askKey));
     }
-    followEnd();
+    // Follow the first screen, then leave the opening lines where the reader
+    // can see them. Don't let an older reveal move a newer conversation.
+    if (v.bubble !== log.lastElementChild) return;
+    if (atBottom && !v.reading && visible) {
+      const room = Math.max(0, v.bubble.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12);
+      if (thread.scrollHeight - thread.clientHeight - thread.scrollTop > room + 1) {
+        v.reading = true;
+        atBottom = false;
+        thread.scrollTop += room;
+        pinnedTop = lastTop = thread.scrollTop;
+      }
+    }
+    if (atBottom) followEnd();
+    else jumpLatest.hidden = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24;
   }
 
   /** One frame of the steady reveal of a streamed answer. */
@@ -1606,7 +1656,8 @@ async function main(): Promise<void> {
     if (!v || !m) return;
     v.typing = null;
     const full = (v.prefix + m.text).length;
-    v.shown = nextShown(v.shown, full, now - v.typedAt);
+    const elapsed = Math.max(0, now - v.typedAt);
+    v.shown = v.finishRate ? Math.min(full, v.shown + elapsed * v.finishRate) : nextShown(v.shown, full, elapsed);
     v.typedAt = now;
     renderView(id);
   }
@@ -1950,7 +2001,12 @@ async function main(): Promise<void> {
     if (!s.apple && !consent.has(s.settings.provider) && !(await allowSharing(s.settings.provider))) return;
     const cont = opts.continueOf;
     const redo = opts.redoOf;
-    const extra = cont || redo || STANDALONE ? [] : [...attached.values()];
+    const comparing = !cont && !STANDALONE && trimmed.startsWith(COMPARE_QUESTION);
+    const extra = cont || (redo && !comparing) || STANDALONE ? [] : [...attached.values()];
+    if (comparing && !extra.length) {
+      status.textContent = "Choose at least one other tab with Compare tabs.";
+      return;
+    }
     // Asked first: the permission prompt needs this click's user gesture.
     let granted = extra.length === 0;
     if (!granted) {
@@ -1965,7 +2021,7 @@ async function main(): Promise<void> {
       ? "chat"
       : cont || redo
         ? (lastScope ?? "page")
-        : isSummary || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
+        : comparing || isSummary || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
           ? "page"
           : images.length
             ? "general"
@@ -2032,7 +2088,15 @@ async function main(): Promise<void> {
       const ctx = await request<ContextReply>(
         toWorker,
         "context.read",
-        { ...(tab.id !== undefined ? { current_tab: tab.id } : {}), attached: granted ? extra.map((t) => t.id) : [], include_current: !STANDALONE && scope === "page" },
+        {
+          ...(tab.id !== undefined ? { current_tab: tab.id } : {}),
+          attached: granted ? extra.map((t) => t.id) : [],
+          selected: [
+            ...(comparing && tab.id !== undefined && tab.url ? [{ id: tab.id, url: tab.url }] : []),
+            ...(granted ? extra.map(({ id, url }) => ({ id, url })) : []),
+          ],
+          include_current: scope === "page",
+        },
         { timeoutMs: 15_000 },
       ).catch(() => null);
       pages = ctx?.pages ?? [];
@@ -2045,7 +2109,7 @@ async function main(): Promise<void> {
       current.page(readOk(cur?.status) ? pages[0]?.url : undefined);
       trace(scope === "general" ? "page:not needed" : readOk(cur?.status) ? "page:read ok" : "page:read failed");
       if (!STANDALONE && scope === "page" && ctx?.read_current !== false && !readOk(cur?.status)) status.textContent = "Could not read this page. Answering without it.";
-      v.scope = [...(!STANDALONE && ctx?.read_current !== false && tab.id !== undefined ? [tab.id] : []), ...extra.map((t) => t.id)];
+      v.scope = [...(!STANDALONE && ctx?.read_current !== false && tab.id !== undefined ? [tab.id] : []), ...extra.filter((t) => granted && readOk(shared.find((x) => x.tab_id === t.id)?.status)).map((t) => t.id)];
       v.sources = pages.map((p) => ({ url: p.url, title: p.title, kind: "page", snippet: snippetOf(p.text) }));
       v.shared = shared.map((t) => ({ title: attached.get(t.tab_id)?.title || t.title, host: t.host, status: t.status }));
       for (const t of extra) if (!shared.some((x) => x.tab_id === t.id)) v.shared.push({ title: t.title, host: hostOf(t.url) ?? "", status: "failed" });
@@ -2053,6 +2117,16 @@ async function main(): Promise<void> {
       // Named in the conversation, not only the status line, which the answer's
       // cost line overwrites. iOS Safari cannot read background tabs (seen in T018).
       const missed = extra.filter((t) => !readOk(shared.find((x) => x.tab_id === t.id)?.status));
+      if (comparing && (!readOk(cur?.status) || missed.length || pages.length < 2)) {
+        const names = [...(!readOk(cur?.status) ? ["this page"] : []), ...missed.map((t) => t.title)];
+        store.lose(id, "Comparison paused. Could not read " + (names.join(", ") || "two pages") + ". Check site access or change the selected tabs.");
+        finalize(id);
+        if (!question.value) {
+          question.value = typed;
+          autosize();
+        }
+        return;
+      }
       if (missed.length) {
         addMessage(
           "error",
@@ -2131,6 +2205,10 @@ async function main(): Promise<void> {
   // task.status.
   type Entry = { text: string; status: string };
   interface TaskUi {
+    workflow?: boolean;
+    stage?: string;
+    pauseButton?: HTMLButtonElement;
+    poll?: ReturnType<typeof setInterval>;
     id: string;
     goal: string;
     source: "panel" | "chat";
@@ -2168,7 +2246,7 @@ async function main(): Promise<void> {
 
   function refreshHead(): void {
     if (!task) return;
-    task.headText.textContent = stateLabel(task.state) + " " + elapsedText(Date.now() - task.startedAt);
+    task.headText.textContent = (task.stage ? task.stage + " · " : "") + stateLabel(task.state) + " " + elapsedText(Date.now() - task.startedAt);
   }
 
   function logItem(text: string, statusOf: string): HTMLLIElement {
@@ -2183,6 +2261,14 @@ async function main(): Promise<void> {
     t.stepsList.appendChild(logItem(e.text, e.status));
     const n = t.stepsList.childElementCount;
     t.stepsSummary.textContent = "Steps (" + n + ")";
+    if (e.status === "note" && /^Step [0-9]+ of [0-9]+$/.test(e.text)) {
+      t.stage = e.text;
+      t.group = null;
+      const title = document.createElement("strong");
+      title.textContent = e.text;
+      t.body.insertBefore(title, t.stepsList.parentElement);
+      return;
+    }
     if (e.status === "say") {
       t.group = null;
       const p = document.createElement("p");
@@ -2224,6 +2310,7 @@ async function main(): Promise<void> {
     const e = { text, status: statusOf };
     task.entries.push(e);
     renderEntry(task, e);
+    if (task.workflow) refreshHead();
     followEnd();
   }
 
@@ -2267,12 +2354,52 @@ async function main(): Promise<void> {
     return t;
   }
 
+  // A very fast run can finish before task.start returns. A sleeping Safari
+  // worker can also disappear between two events. Reconcile with its snapshot.
+  async function syncWorkflow(t: TaskUi): Promise<void> {
+    if (task !== t || tab.id === undefined) return;
+    const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3000 }).catch(() => null);
+    if (!got || task !== t) return;
+    const saved = got.task;
+    if (!saved || saved.task_id !== t.id) {
+      t.resolve({ status: "error", summary: "Scout lost the running workflow. Review its checkpoint in Workflows before continuing.", usage: { inputTokens: 0, outputTokens: 0 } });
+      return;
+    }
+    t.startedAt = saved.startedAt;
+    if (saved.done) return t.resolve(saved.done);
+    if (saved.pauseAfterStep && t.pauseButton) t.pauseButton.hidden = true;
+    if (saved.log.length > t.entries.length) {
+      for (const item of saved.log.slice(t.entries.length)) appendTaskLog(item.text, item.status);
+    }
+    if (saved.prompt && saved.prompt.prompt_id !== t.promptId) showConfirm(saved.prompt);
+    if (!saved.prompt && t.promptId) hideConfirm();
+    setTaskState(saved.state);
+  }
+
   function showTrace(t: TaskUi): void {
     task = t;
     // The head moves while the task works, like a coupon run's (owner item 14).
     t.head.insertAdjacentHTML("afterbegin", PULSE);
     refreshHead();
     t.timer = setInterval(refreshHead, 1000);
+    if (t.workflow) {
+      const pause = document.createElement("button");
+      t.pauseButton = pause;
+      pause.className = "btn";
+      pause.type = "button";
+      pause.textContent = "Pause after this step";
+      pause.onclick = async () => {
+        pause.disabled = true;
+        const reply = await request<{ accepted: boolean }>(toWorker, "task.pauseAfterStep", { task_id: t.id }).catch(() => null);
+        if (reply?.accepted) {
+          pause.hidden = true;
+          status.textContent = "Scout will pause before the next step.";
+        } else pause.disabled = false;
+      };
+      t.node.append(pause);
+      void syncWorkflow(t);
+      t.poll = setInterval(() => void syncWorkflow(t), 5000);
+    }
     syncComposer();
     plus.disabled = modelPill.disabled = true;
     for (const i of modeInputs) i.disabled = true;
@@ -2286,7 +2413,9 @@ async function main(): Promise<void> {
   function finishTrace(t: TaskUi, statusOf: string): void {
     if (t.timer) clearInterval(t.timer);
     t.timer = null;
-    const word = statusOf === "done" ? "Finished" : statusOf === "stopped" ? "Stopped" : "Ended";
+    if (t.poll) clearInterval(t.poll);
+    t.pauseButton?.remove();
+    const word = statusOf === "paused" ? "Paused" : statusOf === "done" ? "Finished" : statusOf === "stopped" ? "Stopped" : "Ended";
     t.head.querySelector(".pulse")?.remove();
     t.headText.textContent = word + " " + elapsedText(Date.now() - t.startedAt);
     hideConfirm();
@@ -2345,6 +2474,10 @@ async function main(): Promise<void> {
 
   function onTaskEvent(p: Record<string, unknown>): void {
     const id = p.task_id as string;
+    if (p.kind === "started" && p.scheduled && !task && !activeChat && !couponRun) {
+      void resumeTask(id);
+      return;
+    }
     if (!task || task.id !== id) return;
     switch (p.kind) {
       case "log": {
@@ -2386,7 +2519,7 @@ async function main(): Promise<void> {
   }
 
   /** Starts a task on this tab and resolves with its outcome. Null when it did not start (the reason was shown). */
-  async function startTask(goal: string, source: "panel" | "chat"): Promise<{ status: string; summary: string; usage: Usage } | null> {
+  async function startTask(goal: string, source: "panel" | "chat", workflow?: WorkflowRun): Promise<{ status: string; summary: string; usage: Usage } | null> {
     if (task || tab.id === undefined) return null;
     if (!port) {
       addMessage("error", "Scout's background worker is not running. Close Scout and open it again.");
@@ -2399,7 +2532,7 @@ async function main(): Promise<void> {
     watchTab();
     let started: { task_id: string };
     try {
-      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source }, { timeoutMs: 15_000 });
+      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source, ...(workflow ? { workflow } : {}) }, { timeoutMs: 15_000 });
     } catch (err) {
       const msg = err instanceof BridgeError ? err.message : "Could not start the task. Reload the page and try again.";
       addMessage("error", msg);
@@ -2408,7 +2541,7 @@ async function main(): Promise<void> {
     }
     let resolve: TaskUi["resolve"] = () => undefined;
     const finished = new Promise<{ status: string; summary: string; usage: Usage }>((r) => (resolve = r));
-    const t: TaskUi = { ...buildTrace([], "running", Date.now()), id: started.task_id, goal, source, promptId: null, resolve, finished };
+    const t: TaskUi = { ...buildTrace([], "running", Date.now()), id: started.task_id, workflow: !!workflow, goal, source, promptId: null, resolve, finished };
     showTrace(t);
     stop.focus();
     const out = await finished;
@@ -2418,7 +2551,7 @@ async function main(): Promise<void> {
   }
 
   // The composer's Scout mode: a user message, the task, then its outcome in the thread.
-  async function runTask(goal: string): Promise<void> {
+  async function runTask(goal: string, workflow?: WorkflowRun): Promise<void> {
     const trimmed = goal.trim();
     await sessionReady();
     if (!trimmed || activeChat || couponRun || task || !session) return;
@@ -2433,12 +2566,14 @@ async function main(): Promise<void> {
     // No per-task question (owner decision 2026-10-17): sending the task starts it.
     startRun("agent", { mock: s.mock === true, provider: s.settings.provider, model: s.settings.model });
     addMessage("user", trimmed, { mode: "Scout mode" });
-    question.value = "";
-    autosize();
-    const out = await startTask(trimmed, "panel");
+    if (!workflow || question.value.startsWith("/")) {
+      question.value = "";
+      autosize();
+    }
+    const out = await startTask(trimmed, "panel", workflow);
     if (!out) return;
     // Stopped by the user: the trace already reads "Stopped", nothing more to show.
-    if (out.status !== "stopped") addMessage(out.status === "done" ? "assistant" : "error", out.summary);
+    if (out.status !== "stopped" || workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
     current.finish(out.status, out.summary, out.usage);
     status.textContent = formatCostLine(s.settings.model, out.usage);
     if (!matchMedia("(pointer: coarse)").matches) question.focus();
@@ -2466,16 +2601,16 @@ async function main(): Promise<void> {
   }
 
   /** A reopened panel: the task still running on this tab, with its log so far. */
-  async function resumeTask(): Promise<void> {
+  async function resumeTask(scheduledId?: string): Promise<void> {
     if (tab.id === undefined || !port || task) return;
     watchTab();
     const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3_000 }).catch(() => null);
     const t0 = got?.task;
-    if (!t0 || t0.done) return;
+    if (!t0 || task || (scheduledId && t0.task_id !== scheduledId) || (t0.done && !scheduledId)) return;
     addMessage("user", t0.goal, { mode: "Scout mode" });
     let resolve: TaskUi["resolve"] = () => undefined;
     const finished = new Promise<{ status: string; summary: string; usage: Usage }>((r) => (resolve = r));
-    const t: TaskUi = { ...buildTrace(t0.log, t0.state, Date.now()), id: t0.task_id, goal: t0.goal, source: t0.source, promptId: null, resolve, finished };
+    const t: TaskUi = { ...buildTrace(t0.log, t0.state, t0.startedAt), workflow: !!t0.workflowId, id: t0.task_id, goal: t0.goal, source: t0.source, promptId: null, resolve, finished };
     showTrace(t);
     if (t0.prompt) showConfirm(t0.prompt);
     trace("task:resumed");
@@ -2483,7 +2618,7 @@ async function main(): Promise<void> {
     task = null;
     finishTrace(t, out.status);
     if (t0.source === "panel") {
-      if (out.status !== "stopped") addMessage(out.status === "done" ? "assistant" : "error", out.summary);
+      if (out.status !== "stopped" || t.workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
       status.textContent = formatCostLine(activeSettings().model, out.usage);
     }
   }
@@ -2510,6 +2645,7 @@ async function main(): Promise<void> {
     timer: ReturnType<typeof setInterval>;
     /** The last event applied; older ones (a replay overlapping live events) are skipped. */
     seq: number;
+    traceSeq: number;
     ask: { promptId: string; box: HTMLElement } | null;
   }
   let couponRun: CouponRun | null = null;
@@ -2574,7 +2710,7 @@ async function main(): Promise<void> {
    * part way through (every 30 codes or 1.5 minutes, owner 2026-10-27). The
    * composer's Stop (or the overlay's) answers it "no" in the worker.
    */
-  function showAsk(run: CouponRun, promptId: string, tried: number, check?: { seconds: number; best?: string }): void {
+  function showAsk(run: CouponRun, promptId: string, tried: number, check?: { seconds: number; best?: string }, noTotal = false): void {
     run.ask?.box.remove();
     const box = document.createElement("div");
     box.className = "more";
@@ -2584,7 +2720,9 @@ async function main(): Promise<void> {
     const p = document.createElement("p");
     p.id = "coupons-more-text";
     const codes = tried + " code" + (tried === 1 ? "" : "s");
-    p.textContent = !check
+    p.textContent = noTotal
+      ? "The site rejected " + codes + ". " + (check ? "Keep testing?" : "Search for more codes?")
+      : !check
       ? "We've tried " + codes + " and none lowered your total. Would you like Scout to search the web again, in other places, for more codes to test?"
       : check.best
         ? "Scout has tried " + codes + " in " + duration(check.seconds) + ". Best so far: " + check.best + ". Keep looking for a better one, or use this one?"
@@ -2675,6 +2813,7 @@ async function main(): Promise<void> {
       stepLines: new Map(),
       timer: setInterval(() => (t.headText.textContent = "Working " + elapsedText(Date.now() - startedAt)), 1000),
       seq: 0,
+      traceSeq: 0,
       ask: null,
     };
     t.headText.textContent = "Working " + elapsedText(Date.now() - startedAt);
@@ -2716,8 +2855,11 @@ async function main(): Promise<void> {
       return;
     }
     const seq = Number(p.seq ?? 0);
-    if (seq <= run.seq) return;
-    run.seq = seq;
+    // WebKit can deliver an overlay diagnostic before the earlier result.
+    // A late trace must never suppress the checkpoint or completion event.
+    const cursor = p.kind === "trace" ? "traceSeq" : "seq";
+    if (seq <= run[cursor]) return;
+    run[cursor] = seq;
     switch (p.kind) {
       case "say": {
         const line = document.createElement("p");
@@ -2743,7 +2885,7 @@ async function main(): Promise<void> {
         break;
       }
       case "ask":
-        showAsk(run, String(p.prompt_id), Number(p.tried ?? 0), typeof p.seconds === "number" ? { seconds: p.seconds, ...(typeof p.best === "string" ? { best: p.best } : {}) } : undefined);
+        showAsk(run, String(p.prompt_id), Number(p.tried ?? 0), typeof p.seconds === "number" ? { seconds: p.seconds, ...(typeof p.best === "string" ? { best: p.best } : {}) } : undefined, p.noTotal === true);
         break;
       case "answered": {
         const ask = run.ask;
@@ -3166,9 +3308,34 @@ async function main(): Promise<void> {
   });
 
   // ---------- Wiring ----------
+  async function workflowConsent(): Promise<void> {
+    await sessionReady();
+    if (!session || session.apple) throw new Error("Add a provider key in Settings to use AI workflows.");
+    const p = session.settings.provider;
+    if (!consent.has(p) && !(await allowSharing(p))) throw new Error("Sharing declined. Nothing was sent.");
+  }
+  const openWorkflows = workflowPicker({
+    storage: STANDALONE || tab.incognito || !hostOf(tab.url ?? "") ? undefined : storage,
+    site: hostOf(tab.url ?? "") ?? "",
+    url: tab.url ?? "",
+    authorize: workflowConsent,
+    generate: async (description) => {
+      await workflowConsent();
+      const { provider, model } = session!.settings;
+      return request(toWorker, "workflow.draft", { description, provider, model }, { timeoutMs: 65000 });
+    },
+    closePlus,
+    active: () => request<ActiveWorkflows>(toWorker, "task.workflows", {}, { timeoutMs: 2500 }).catch(() => []),
+    stop: async (id) => { await request(toWorker, "task.control", { task_id: id, command: "stop" }); },
+    run: (name, input) => void runTask(name, input),
+  });
   composer.addEventListener("submit", (event) => {
     event.preventDefault();
     closePlus();
+    if (!el("workflows").hidden && !plus.disabled && !pending.length && /^\/[\w -]{0,60}$/.test(question.value)) {
+      openWorkflows(question.value.slice(1).trim());
+      return;
+    }
     if (mode() === "scout" && pending.length) status.textContent = "Images go with Chat questions. Switch to Chat to ask about them.";
     else if (mode() === "scout") void runTask(question.value);
     else void ask(question.value);
@@ -3185,9 +3352,16 @@ async function main(): Promise<void> {
     void runCoupons();
   });
   // On a known shopping site the composer lists store actions and the general chips go.
+  // Offer the shortcut from tab metadata only. Reading fields still requires
+  // an explicit coupon request. The + menu remains a fallback for any site.
+  const pageCoupon = el<HTMLButtonElement>("page-coupon");
+  const path = tab.url && hostOf(tab.url) ? new URL(tab.url).pathname : "";
+  pageCoupon.hidden = !(shoppingSite(tab.url) || /^\/(?:cart|checkout|basket)(?:\/|$)/i.test(path)
+    || (domain === "console.runpod.io" && /^\/deploy(?:\/|$)/.test(path)));
+  pageCoupon.addEventListener("click", () => void runCoupons());
   const shop = suggestionsFor(tab.url);
   if (shop) {
-    const iconUrl = siteIconUrl(tab.url, tab.favIconUrl);
+    const iconUrl = tab.favIconUrl && siteIconUrl(undefined, tab.favIconUrl);
     const letterTile = (): HTMLElement => {
       const t = document.createElement("span");
       t.className = "site-icon tile";
@@ -3196,22 +3370,24 @@ async function main(): Promise<void> {
       t.dataset.letter = shop.site.name.replace(/^The /, "").charAt(0);
       return t;
     };
+    // One local fallback per site. Never fetch a guessed favicon on panel open.
+    const icon = letterTile();
+    el("page-site").querySelector("svg")?.replaceWith(icon);
+    if (iconUrl) {
+      const img = document.createElement("img");
+      img.className = "site-icon";
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("load", () => icon.replaceWith(img), { once: true });
+      img.src = iconUrl;
+    }
     for (const s of shop.items) {
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button";
-      let icon: HTMLElement = letterTile();
-      if (iconUrl) {
-        const img = document.createElement("img");
-        img.className = "site-icon";
-        img.alt = "";
-        img.referrerPolicy = "no-referrer";
-        img.src = iconUrl;
-        img.addEventListener("error", () => img.replaceWith(letterTile()), { once: true });
-        icon = img;
-      }
-      icon.setAttribute("aria-hidden", "true");
-      b.append(icon, s.label);
+      b.textContent = s.short ?? s.label;
+      b.title = s.label;
+      if (s.short) b.setAttribute("aria-label", s.label.toLowerCase().includes(s.short.toLowerCase()) ? s.label : s.short + " — " + s.label);
       b.addEventListener("click", () => void ask(s.prompt));
       li.appendChild(b);
       siteSuggestions.appendChild(li);
@@ -3220,7 +3396,7 @@ async function main(): Promise<void> {
     el("starters").hidden = true;
     updateEmpty();
   }
-  for (const chip of empty.querySelectorAll<HTMLButtonElement>("button[data-prompt]")) {
+  for (const chip of pageActions.querySelectorAll<HTMLButtonElement>("button[data-prompt]")) {
     chip.addEventListener("click", () => {
       const p = chip.dataset.prompt ?? "";
       // On a YouTube video, Summarize gives the video summary (VIDEO_SUMMARY_PROMPT); on Instagram, the post summary.
@@ -3791,13 +3967,13 @@ async function main(): Promise<void> {
   if (matchMedia("(pointer: coarse)").matches && window.visualViewport) {
     const typing = (): boolean => editableFocused(document.activeElement);
     fitAboveKeyboard(window, window.visualViewport, document.body, typing);
-    // Summarize / Explain and the question box stay pinned to the bottom of
+    // The action pills and the question box stay pinned to the bottom of
     // the sheet while it is dragged (src/panel/dock.ts).
-    dockComposer(document, composer, el("starters"), typing);
+    dockComposer(document, composer, typing);
     // Debug builds: log each drag (src/panel/drag-probe.ts).
     if (__SCOUT_DEBUG__) {
       probeDrag(window, {
-        starters: () => document.getElementById("starters"),
+        starters: () => pageTools,
         composer: () => document.querySelector(".composer-box"),
       }, trace);
     }

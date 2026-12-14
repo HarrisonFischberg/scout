@@ -107,7 +107,7 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
   await expect(log.getByText("Answer for this tab.")).toBeVisible();
 
   await switchTab(page, { id: 2 });
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(log.getByText("What moved the market today?")).toHaveCount(0);
 
   await switchTab(page, { id: 1 });
@@ -122,7 +122,7 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
   ]);
 });
 
-test("an off-page question goes out as a normal chat message, without the page", async ({ page }) => {
+test("a general question with tools includes only the page hint, without its body", async ({ page }) => {
   let body: { system?: string; messages?: Array<{ content: string }> } = {};
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     body = JSON.parse(r.request().postData() ?? "{}");
@@ -132,15 +132,16 @@ test("an off-page question goes out as a normal chat message, without the page",
   await page.getByLabel("Ask about this page").fill("hey, I want to take vitamin D");
   await page.getByLabel("Ask about this page").press("Enter");
   await expect(page.getByRole("log").getByText("How old are you?")).toBeVisible();
-  // Owner request 2026-10-21: a general question is sent without the page, and the model is told not to mention it.
+  // A tool-enabled chat gets the fenced title and address so it can offer page tools.
   expect(body.system).toContain("Answer it as a general question");
-  expect(body.messages?.[body.messages.length - 1]?.content).toBe("hey, I want to take vitamin D");
-  expect(JSON.stringify(body.messages)).not.toContain("untrusted_page_content");
+  expect(body.messages?.[body.messages.length - 1]?.content).toBe(
+    "<untrusted_page_content>\nOpen page (text not included)\nAddress: stocks.test/markets\nTitle: Markets today\n</untrusted_page_content>\n\nUser message: hey, I want to take vitamin D",
+  );
 });
 
 test("the panel works in Private Browsing like in any other tab, and marks the chat as private", async ({ page }) => {
   await openPanel(page, { id: 3, incognito: true });
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(page.locator("#composer")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
   const hellos = await portHellos(page);
@@ -242,7 +243,7 @@ test("opening the panel reads the saved keys in one parallel round, not one afte
         if (!v) return;
         const send = v.runtime.sendNativeMessage;
         v.runtime.sendNativeMessage = async (app, m) => {
-          if (m.type !== "keychain.get") return send(app, m);
+          if (m.type !== "keychain.get" || (m as { account?: string }).account === "look") return send(app, m);
           const r: { start: number; end?: number } = { start: performance.now() };
           reads.push(r);
           await new Promise((res) => setTimeout(res, 400));
@@ -310,6 +311,9 @@ test("on a slow cold start the question box shows before the Keychain answers", 
   await openPanel(page, { id: 1 });
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
   const first = await marks();
+  // An open counts as warm once the asynchronous hint write has landed.
+  // Reloading earlier destroys this fixture's pending storage timer.
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake")!).data.keyHint?.anthropic)).toBe(true);
   // Every later open (Safari restarted, panel opened again).
   await page.reload();
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
@@ -385,7 +389,7 @@ test("Clear chat history empties the thread, now and after the panel reopens", a
   expect((stored.tabState as Record<string, { conv: string }>)["7"]?.conv).not.toBe(before);
 
   await page.reload();
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(log.getByText("What moved the market today?")).toHaveCount(0);
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
 });

@@ -21,7 +21,12 @@ or dark setting, so GitHub shows the one that matches yours.
 | --- | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-dark-answer.png"><img src="docs/screenshots/mac-light-answer.png" width="260" alt="Scout panel answering a question about a product page, with a price table"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-dark-scout-mode.png"><img src="docs/screenshots/mac-light-scout-mode.png" width="260" alt="Scout panel with Scout mode on and a task typed in"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-dark-settings.png"><img src="docs/screenshots/mac-light-settings.png" width="260" alt="Settings showing the looks to choose from"></picture> |
 
-On iPhone and iPad, Scout starts in the Pure Apple look:
+On iPhone and iPad, tap the truck at the edge of a permitted webpage or open
+Scout from Safari’s page menu. Drag the truck to either side to reposition it.
+The composer stays at the bottom as Safari’s sheet changes height. Page actions appear as pills above **Ask anything…**.
+Long answers keep the opening lines visible. Use the down arrow to jump to the latest text. YouTube
+videos offer a summary and timestamps. On RunPod’s deployment page, choose
+**Find coupons**. The **+** menu also offers a manual coupon search.
 
 | Light | Dark |
 | --- | --- |
@@ -34,14 +39,14 @@ Scout also opens as a full page in its own tab:
   <img src="docs/screenshots/mac-light-full-page.png" width="800" alt="Scout open as a full page in a browser tab">
 </picture>
 
-The screenshots show made-up pages and answers. They were captured in Chromium
+The screenshots show made-up pages and answers. The iPhone new-chat previews were captured in WebKit. The other images were captured in Chromium
 on Linux with the repo's review tooling (`impeccable-review/tools/panel.capture.ts`),
 so Inter and Nunito stand in for Apple's system fonts.
 
 ## What it does
 
 A Web Extension opened from the Scout truck button in the toolbar (on iPhone
-and iPad, from the page menu). It uses your own Anthropic or OpenAI API key,
+and iPad, from the edge tab or page menu). It uses your own Anthropic or OpenAI API key,
 kept in your Keychain on Safari and in the browser's local extension storage
 on Chrome and Firefox. There is no Scout server.
 
@@ -52,6 +57,27 @@ on Chrome and Firefox. There is no Scout server.
   you, step by step, under a glowing page with a Stop button. Sending
   a task starts it at once; before anything sensitive (buying, sending, signing in,
   deleting, submitting, downloading) it asks, every time.
+- **Workflows** in **+ → Workflows** saves named sequences on this device.
+  Use **Create with AI** to turn a description into an editable draft, choose
+  a template, or type your own steps. Scheduling is a separate approval.
+  **Schedule recurring runs** offers hourly, daily, weekday and weekly
+  intervals in local time. The scheduled page and input values are saved on
+  this device. Runs require Safari to be running and site access to be granted.
+  Scout skips closed pages unless you enable background opening. It skips
+  duplicate matches and missed occurrences older than five minutes.
+  Use **Turn off schedule** to cancel future runs.
+  Write one goal per line and use `{{topic}}` for inputs. Type `/name` and
+  press Enter to find a saved workflow. Review the expanded steps and the
+  current tab, then choose Run workflow. Each run can last 5, 15, 30 or 60
+  minutes, with up to 12 steps. Provider charges apply. Scout checks the
+  400,000-token run budget between model turns, so the last turn can exceed it.
+  The popup can close while Safari and the tab stay open. Open Workflows on
+  another regular web tab to find or stop a run. Approvals expire after two
+  minutes. Pause after a step to review progress. A checkpoint remembers
+  the step number, time and status. After a pause or worker restart, review
+  the page and choose where to start. Re-enter inputs and any context needed
+  from earlier steps. Results follow chat history settings. Delete all data
+  clears saved workflows. Workflows are unavailable in private tabs.
 - **Find coupons** on a cart or checkout page: searches the live web for codes
   posted for that store (coupon sites, creators, the store's own pages), keeps
   each code's page as evidence, adds a few common codes marked as guesses,

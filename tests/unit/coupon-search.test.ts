@@ -549,3 +549,39 @@ describe("suggestCodes reports codes as it finds them", () => {
     expect(r.codes.map((c) => c.code).sort()).toEqual(["SAVE10", "SAVE15"]);
   });
 });
+
+describe("account and subscription offers", () => {
+  it("streams codes from matching result titles before the reader finishes", async () => {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const hits: string[] = [];
+    const requests: ChatRequest[] = [];
+    const client: ProviderClient = {
+      id: "anthropic",
+      async *stream(req) {
+        requests.push(req);
+        if (!req.webSearch) {
+          await wait;
+          return;
+        }
+        yield { type: "source", url: "https://deals.test/a", title: "RunPod promo code: **CLOUD20**" };
+        yield { type: "source", url: "https://deals.test/b", title: "OtherStore promo code: BAD50" };
+      },
+    };
+    const out = await suggestCodes(client, "m", "console.runpod.io", undefined, {
+      onFound: (fresh) => {
+        hits.push(...fresh.map((c) => c.code));
+        release();
+      },
+    });
+    expect(String(requests[0]?.messages[0]?.content)).toContain("https://www.wethrift.com/runpod");
+    expect(hits).toEqual(["CLOUD20"]);
+    expect(out.codes[0]).toMatchObject({ code: "CLOUD20", sources: 1, origin: "verified" });
+    expect(requests).toHaveLength(6);
+  });
+
+  it("reads formatted codes and skips masks, hardware and truncated tokens", () => {
+    expect(codesInText("Use code **CLOUD** or redeem GPU_25 to claim credits")).toEqual(["CLOUD", "GPU_25"]);
+    expect(codesInText("RTX4090 promo code SAVE20***, code ABC123… code TOO_LONG_123456789123456789123456789")).toEqual([]);
+  });
+});

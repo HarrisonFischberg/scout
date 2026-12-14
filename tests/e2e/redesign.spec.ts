@@ -123,7 +123,7 @@ test("no key: Add API key opens Settings at the key field; a bad key is explaine
   // The first key is the end of setup: Scout goes back to the chat and says the key works (UX plan, 2026-10-25).
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
   await expect(page.getByText("Your key works.")).toBeVisible();
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   // No "Ready. Using …" line: the line under the conversation is only for cost.
   await expect(page.locator("#status")).toHaveText("");
   await page.getByRole("button", { name: "Summarize this page" }).click();
@@ -164,7 +164,7 @@ test("the conversation is saved and comes back when the popup reopens; New chat 
 
   await page.getByRole("button", { name: "New chat" }).click();
   await expect(log.getByText("How much is the widget?")).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("log").getByText("How much is the widget?")).toHaveCount(0);
 });
@@ -172,19 +172,19 @@ test("the conversation is saved and comes back when the popup reopens; New chat 
 test("on a shopping site the composer lists store actions with the store's icon above the field, until the chat starts", async ({ page }) => {
   await openPopup(page, {
     keys: { anthropic: GOOD_KEY },
-    pageData: { url: "https://www.amazon.com/dp/B000TEST", title: "Synthetic widget", text: "Widget costs $10. 4.5 stars from 12 reviews." },
+    pageData: { url: "https://www.amazon.com/dp/B000TEST", title: "Synthetic widget", text: "Widget costs $10. 4.5 stars from 12 reviews.", favIconUrl: "data:image/png;base64,AA==" },
   });
   const list = page.getByRole("list", { name: "Suggestions for Amazon" });
-  await expect(list).toBeVisible();
-  await expect(list.getByRole("button")).toHaveText(["Compare prices across sites", "Find similar products", "Summarize product reviews"]);
-  // Inside the composer box, above the question field.
-  await expect(page.locator(".composer-box > #site-suggestions")).toHaveCount(1);
-  const listBox = await list.boundingBox();
+  await expect(list.getByRole("button").first()).toBeVisible();
+  await expect(list.getByRole("button")).toHaveText(["Compare prices", "Find similar", "Reviews"]);
+  // Directly above the question field.
+  await expect(page.locator("#page-actions > #site-suggestions")).toHaveCount(1);
+  const listBox = await page.locator("#page-actions").boundingBox();
   const fieldBox = await page.getByLabel("Ask about this page").boundingBox();
   expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(fieldBox!.y);
-  // The icon stub serves an empty image, so each row falls back to the letter tile.
-  await expect(list.locator(".site-icon.tile")).toHaveCount(3);
-  await expect(list.locator(".site-icon.tile").first()).toHaveAttribute("data-letter", "A");
+  // The favicon request fails, so the site label falls back to the letter tile.
+  await expect(page.locator("#page-site .site-icon.tile")).toHaveCount(1);
+  await expect(page.locator("#page-site .site-icon.tile").first()).toHaveAttribute("data-letter", "A");
   await expect(page.getByRole("button", { name: "Explain the key points" })).toBeHidden();
 
   await list.getByRole("button", { name: "Summarize product reviews" }).click();
@@ -195,15 +195,15 @@ test("on a shopping site the composer lists store actions with the store's icon 
 
 test("the store's own icon shows when it loads", async ({ page }) => {
   // Safari's favicon for the tab (this sandbox's browser cannot reach real store hosts, even routed).
-  await page.route("https://icons.test/target.png", (r) => r.fulfill({ status: 200, contentType: "image/png", path: "src/icons/icon-128.png" }));
+  const icon = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
   await openPopup(page, {
     keys: { anthropic: GOOD_KEY },
-    pageData: { url: "https://www.target.com/p/widget", title: "Widget", text: "Widget $10.", favIconUrl: "https://icons.test/target.png" },
+    pageData: { url: "https://www.target.com/p/widget", title: "Widget", text: "Widget $10.", favIconUrl: icon },
   });
-  const list = page.getByRole("list", { name: "Suggestions for Target" });
-  await expect(list.locator("img.site-icon")).toHaveCount(3);
-  await expect(list.locator("img.site-icon").first()).toHaveAttribute("src", "https://icons.test/target.png");
-  await expect(list.locator(".site-icon.tile")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Suggestions for Target" }).getByRole("button")).toHaveCount(3);
+  await expect(page.locator("#page-site img.site-icon")).toHaveCount(1);
+  await expect(page.locator("#page-site img.site-icon").first()).toHaveAttribute("src", icon);
+  await expect(page.locator("#page-site .site-icon.tile")).toHaveCount(0);
 });
 
 test("on a YouTube video Scout reads the captions, offers video starters, and [m:ss] times jump the video", async ({ page }) => {
@@ -227,7 +227,7 @@ test("on a YouTube video Scout reads the captions, offers video starters, and [m
     return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Setup is quick [4:05].\n\n- It opens with a welcome [0:00]") });
   });
   const list = page.getByRole("list", { name: "Suggestions for YouTube" });
-  await expect(list.getByRole("button")).toHaveText(["Key points with timestamps", "Summarize the video", "Is it worth watching?", "Write a post about it"]);
+  await expect(list.getByRole("button")).toHaveText(["Timestamps", "Video summary", "Worth watching?", "Write a post"]);
   await expect(page.getByRole("button", { name: "Explain the key points" })).toBeHidden();
 
   await list.getByRole("button", { name: "Key points with timestamps" }).click();
@@ -276,7 +276,7 @@ test("on an Instagram reel Scout offers post starters and sends the post's frame
     return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("A camp breakfast reel by @trailcook.") });
   });
   const list = page.getByRole("list", { name: "Suggestions for Instagram" });
-  await expect(list.getByRole("button")).toHaveText(["Summarize this post", "What happens in it?", "Is it true?", "Find what's shown"]);
+  await expect(list.getByRole("button")).toHaveText(["Summarize", "What happens?", "Is it true?", "Find products"]);
   await list.getByRole("button", { name: "Summarize this post" }).click();
   const log = page.getByRole("log");
   await expect(log.locator(".msg.user")).toHaveText("Summarize this post");
@@ -470,7 +470,7 @@ test("Settings and Back keep focus where the user expects", async ({ page }) => 
   await expect(page.locator("#key-status")).toHaveText("Anthropic key saved in your Keychain.");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
 });
 
 test("only the selected mode is highlighted", async ({ page }) => {
@@ -566,11 +566,11 @@ test.describe("touch device", () => {
 
   test("Summarize, Explain and the question box stay pinned to the bottom as the sheet changes height (owner 2026-10-18)", async ({ page }) => {
     await openPopup(page, { keys: { anthropic: GOOD_KEY } });
-    const starters = page.locator("#composer > #starters");
+    const starters = page.locator("#composer > #page-tools");
     await expect(starters).toBeVisible();
     await expect(page.locator("#composer")).toHaveCSS("position", "fixed");
     const fromBottom = async (): Promise<number> =>
-      page.evaluate(() => innerHeight - document.querySelector("#starters")!.getBoundingClientRect().bottom);
+      page.evaluate(() => innerHeight - document.querySelector("#page-tools")!.getBoundingClientRect().bottom);
     const before = await fromBottom();
     for (const height of [420, 700, 520]) {
       await page.setViewportSize({ width: 393, height });
@@ -586,12 +586,12 @@ test.describe("touch device", () => {
   });
   test("Find coupons opens right above the + button, not above Summarize / Explain (owner 2026-10-18)", async ({ page }) => {
     await openPopup(page, { keys: { anthropic: GOOD_KEY } });
-    await expect(page.locator("#composer > #starters")).toBeVisible();
+    await expect(page.locator("#composer > #page-tools")).toBeVisible();
     await page.getByRole("button", { name: "More actions" }).tap();
     const menu = page.locator("#plus-menu");
     await expect(menu).toBeVisible();
     const [m, box, plus, starters] = await Promise.all(
-      ["#plus-menu", ".composer-box", "#plus", "#starters"].map((s) => page.locator(s).boundingBox()),
+      ["#plus-menu", ".composer-box", "#plus", "#page-tools"].map((s) => page.locator(s).boundingBox()),
     );
     // Just above the question box, starting at its left edge by the + button.
     expect(box!.y - (m!.y + m!.height)).toBeGreaterThanOrEqual(0);
@@ -605,4 +605,13 @@ test.describe("touch device", () => {
     // Tapping it starts the coupon search (the run itself is covered in coupons.spec.ts).
     await expect(page.getByRole("log").getByText("Find the best coupon for this cart.")).toBeVisible();
   });
+});
+
+test("RunPod deployment offers coupons directly without video actions", async ({ page }) => {
+  await openPopup(page, { keys: { anthropic: GOOD_KEY }, pageData: { ...PAGE, url: "https://console.runpod.io/deploy" } });
+  await expect(page.locator("#page-domain")).toHaveText("console.runpod.io");
+  await expect(page.locator("#page-coupon")).toBeVisible();
+  await expect(page.locator("#page-actions button:visible")).toHaveText(["Find coupons", "Summarize", "Key points"]);
+  await page.locator("#question").fill("A pending question");
+  await expect(page.locator("#page-coupon")).toBeVisible();
 });

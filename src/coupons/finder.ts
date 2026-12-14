@@ -22,7 +22,7 @@ import type { AgentControl } from "../agent/control";
 import { detectCaptcha } from "../safety/classifier";
 import type { SnapElement, Snapshot } from "../snapshot/snapshot";
 import { CODE_RE, type CandidateOrigin, type CouponCandidate } from "./candidates";
-import { findForm, isRejectLine, newLines, removeTarget, revealTargets, showsCode, storeReply, type FormHints, type StoreReply } from "./form";
+import { STRONG_INPUT, findForm, isRejectLine, newLines, removeTarget, revealTargets, showsCode, storeReply, type FormHints, type StoreReply } from "./form";
 import { groupByKind, KIND_LABEL, rejectKind, storeMessage, type RejectKind } from "./reasons";
 import { formatMoney, readDiscount, readTotal } from "./money";
 import { browserName } from "../platform";
@@ -167,7 +167,7 @@ export interface TryResult {
 /** A way to test codes on the user's cart: the store's cart API or its coupon box. */
 export interface CouponTester {
   method: string;
-  baseline: number;
+  baseline: number | null;
   currency?: string;
   tryCode(code: string): Promise<TryResult>;
   /** Cart APIs: several codes at once ("A,B"); accepted only when the store takes all of them. */
@@ -296,6 +296,7 @@ const EXPRESS_PAY = /\b(?:express|shop\s*pay|paypal|apple\s*pay|google\s*pay|g\s
  * checkout" control; never an express wallet, a payment or order button.
  */
 export function checkoutTarget(snap: Snapshot): SnapElement | null {
+  if (snap.couponDialog && !CART_PAGE.test(snap.title + " " + snap.url + " " + snap.text)) return null;
   const ok = (e: SnapElement): boolean =>
     (e.tag === "button" || e.role === "button" || e.role === "link" || e.tag === "a") &&
     !e.disabled &&
@@ -401,7 +402,9 @@ async function pageTester(
   if (detectCaptcha(first)) return { error: "captcha", message: "Stopped: the page asks for a CAPTCHA. Complete it yourself." };
   let opened = await open(first);
   // Rules found no box or no total: ask the model which controls they are, once.
-  if ((!opened || !totalOf(opened.snap)) && locate) {
+  const explicitBox = (form: NonNullable<ReturnType<typeof findForm>>): boolean =>
+    STRONG_INPUT.test(form.input.name) && /^(?:apply|redeem)(?: (?:coupon|promo|discount|voucher))?(?: code)?$/i.test(form.apply?.name.trim() ?? "");
+  if ((!opened || (!totalOf(opened.snap) && !explicitBox(opened.form))) && locate) {
     hints = (await locate(opened?.snap ?? first).catch(() => null)) ?? undefined;
     if (hints) {
       first = (await look()) ?? first;
@@ -410,9 +413,11 @@ async function pageTester(
   }
   if (!opened) return { error: "no_form", message: noBoxMessage(first) };
   const base = totalOf(opened.snap);
-  if (!base) return { error: "error", message: "Could not read a total on this page, so savings cannot be measured." };
-  const baseline = base.amount;
-  const inputRef = opened.form.input.ref;
+  if (!base && !explicitBox(opened.form)) return { error: "error", message: "Could not read a total on this page, so savings cannot be measured." };
+  // Funding dialogs can validate a code before displaying a price. Only
+  // explicit rejections allow another try. Never compare against a preset.
+  const baseline = base?.amount ?? 0;
+  const inDialog = !!opened.snap.couponDialog;
 
   // A code that lowered the total and is still on the order.
   let kept: { code: string; total: number } | null = null;
@@ -465,7 +470,9 @@ async function pageTester(
         kept = null;
       }
     }
+    if (inDialog && !before.couponDialog) return { total: null, accepted: null, halt: true, note: "The coupon dialog closed." };
     const box = await open(before);
+    if (!base && (!box || !explicitBox(box.form))) return { total: null, accepted: null, halt: true, note: "The coupon controls changed." };
     if (!box) return { total: null, accepted: null, ...(kept ? { halt: true, note: BOX_GONE_NOTE } : { note: "The coupon box is gone." }) };
     const typed = await act({ type: "type", ref: box.form.input.ref, text: code, clear: true });
     if (!typed.ok) return { total: null, accepted: null, note: "Could not type the code: " + typed.message };
@@ -475,6 +482,7 @@ async function pageTester(
     // A box whose Apply never showed: no code can be tried here, so stop rather than type the rest.
     if (ready && now && !now.apply) return { total: null, accepted: null, halt: true, note: NO_APPLY_NOTE };
     if (!ready || !now?.apply || now.apply.disabled) return { total: null, accepted: null, note: "The Apply button stayed disabled." };
+    if ((inDialog && !ready.couponDialog) || (!base && !explicitBox(now))) return { total: null, accepted: null, halt: true, note: "The coupon controls changed." };
     const preTotal = totalOf(ready)?.amount ?? baseline;
     const clicked = await act({ type: "click", ref: now.apply.ref });
     if (!clicked.ok) return { total: null, accepted: null, note: "Could not press Apply: " + clicked.message };
@@ -499,6 +507,19 @@ async function pageTester(
       if (detectCaptcha(next)) return { total: null, accepted: null, captcha: true };
       after = next;
       const fresh = newLines(ready.text, next.text);
+      if (inDialog && !next.couponDialog) return { total: null, accepted: null, halt: true, note: "The dialog closed before I could confirm the code." };
+      if (!base) {
+        for (const line of fresh.split("\n")) {
+          if (!/coupon|promo|discount|voucher|\bcode\b/i.test(line) && !showsCode(line, code)) continue;
+          if (isRejectLine(line) || /already (?:used|redeemed)|not accepted/i.test(line)) {
+            return { total: null, accepted: false, message: storeMessage(line, () => true) ?? "Code rejected." };
+          }
+          if (/\b(?:applied|redeemed|accepted|activated)\b/i.test(line) && !/\b(?:not|never|failed|unsuccessful|cannot|could|will|can|once|already)\b/i.test(line)) {
+            return { total: null, accepted: true, note: "The site accepted the code." };
+          }
+        }
+        continue;
+      }
       reply = storeReply(fresh) ?? reply;
       message ??= storeMessage(fresh, isRejectLine);
       const t = totalOf(next)?.amount ?? null;
@@ -512,6 +533,7 @@ async function pageTester(
       changed = null;
       if (reply === "rejected") break;
     }
+    if (!base) return { total: null, accepted: null, note: "The site did not clearly confirm or reject the code." };
     if (answeredAt !== null) answerMs = Math.max(answerMs ?? 0, answeredAt);
     const total = totalOf(after)?.amount ?? null;
     if (total === null) return { total: null, accepted: null, note: "Total not readable after applying." };
@@ -642,8 +664,8 @@ async function pageTester(
 
   return {
     method: "page",
-    baseline,
-    ...(base.currency ? { currency: base.currency } : {}),
+    baseline: base?.amount ?? null,
+    ...(base?.currency ? { currency: base.currency } : {}),
     tryCode,
     apply: putOn,
     async discount(code) {
@@ -654,7 +676,11 @@ async function pageTester(
       // The page path cannot take a rejected code's text out of the box
       // reliably on every store; it clears the box when nothing won so the
       // user is not left with a failed code typed in.
-      if (winner === null && !kept) await act({ type: "type", ref: inputRef, text: "", clear: true });
+      if (base && winner === null && !kept) {
+        const snap = await look();
+        const input = snap && !!snap.couponDialog === inDialog && findForm(snap, hints)?.input;
+        if (input) await act({ type: "type", ref: input.ref, text: "", clear: true });
+      }
     },
   };
 }
@@ -687,6 +713,7 @@ export async function openCouponTester(page: CouponPage, opts: TesterOptions = {
 }
 
 export interface BatchState {
+  noTotal?: boolean;
   /** Codes tested so far; none of them lowered the total (a checkpoint: maybe some did). */
   tried: number;
   /** Asked part way through a round, not after it (owner 2026-10-27): false ends testing and applies the best so far. */
@@ -827,7 +854,7 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
     await tester.finish(null).catch(() => undefined);
     return result("no_codes", "No codes to try.");
   }
-  const savingOf = (total: number | null): number | null => (total === null ? null : Math.round((baseline - total) * 100) / 100);
+  const savingOf = (total: number | null): number | null => (total === null || baseline === null ? null : Math.round((baseline - total) * 100) / 100);
   const noteOf = (r: TryResult, saving: number | null): string =>
     (r.message ? "The store said: “" + r.message + "”" : undefined) ??
     r.note ??
@@ -860,7 +887,9 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
     for (;;) {
       if (i >= codes.length) {
         if (!feed) break;
+        const waitingSince = now();
         const next = await feed.next();
+        checkedTime += now() - waitingSince;
         if (next.done) {
           feed = undefined;
           break;
@@ -875,13 +904,14 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
         stoppedEarly = "stopped";
         break outer;
       }
-      if (input.checkpoint && (i - checkedAt >= CHECK_CODES || now() - checkedTime >= CHECK_MS)) {
+      // The checkpoint only makes sense after at least one try.
+      if (input.checkpoint && i > checkedAt && (i - checkedAt >= CHECK_CODES || now() - checkedTime >= CHECK_MS)) {
         const lead = bestOf(attempts);
         const best =
-          lead && lead.total !== null
+          lead && baseline !== null && lead.total !== null
             ? (lead.combo ? lead.combo.join(" + ") : lead.code) + ", " + percentOff(baseline, lead.total) + " (saves " + formatMoney(lead.saving ?? 0, tester.currency) + ")"
             : undefined;
-        const keep = await input.checkpoint({ tried: i, checkpoint: { seconds: Math.round((now() - started) / 1000), ...(best ? { best } : {}) } });
+        const keep = await input.checkpoint({ tried: i, ...(baseline === null ? { noTotal: true } : {}), checkpoint: { seconds: Math.round((now() - started) / 1000), ...(best ? { best } : {}) } });
         if (halted()) {
           stoppedEarly = "stopped";
           break outer;
@@ -912,11 +942,15 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
       const measured = savingOf(r.total);
       // A cent or two off is not a coupon worth applying (live run 2026-10-19:
       // WELCOME10 took $0.01 off $177.10 and was then tried with the real winner).
-      const tiny = measured !== null && measured > 0 && measured < tinySaving(baseline);
+      const tiny = baseline !== null && measured !== null && measured > 0 && measured < tinySaving(baseline);
       const saving = tiny ? 0 : measured;
       const attempt = attemptOf(cand, r, saving, tiny ? "Takes off only " + formatMoney(measured, tester.currency) + ", too little to count." : noteOf(r, saving));
       attempts.push(attempt);
       input.onAttempt?.(attempt, attempts.length, codes.length, tester.currency);
+      if (baseline === null && r.accepted !== false) {
+        haltNote = r.accepted ? "The site accepted **" + cand.code + "**. I left it applied." : "I couldn't confirm **" + cand.code + "**, so I stopped to avoid replacing a possible discount.";
+        break outer;
+      }
       if (input.delayMs) await new Promise((res) => setTimeout(res, input.delayMs));
     }
     if (halted()) {
@@ -931,7 +965,7 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
     // Once a code saves money no further search is offered: the "search
     // again" question is for runs where nothing has worked yet.
     if (bestOf(attempts) || !input.askMore || !input.findMore || codes.length >= MAX_TOTAL || codes.length === 0) break;
-    const more = await input.askMore({ tried: i });
+    const more = await input.askMore({ tried: i, ...(baseline === null ? { noTotal: true } : {}) });
     if (!more || halted()) break;
     searchedFrom = codes.length;
     const found = input.findMore(codes.map((c) => c.code));
@@ -950,7 +984,7 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
 
   // Stores whose cart API allows stacking: the best code with each of the next
   // best, kept only when the store takes both and the total drops further.
-  if (!stoppedEarly && !haltNote && tester.tryCombo) {
+  if (!stoppedEarly && !haltNote && baseline !== null && tester.tryCombo) {
     const winners = attempts.filter((a) => !a.combo && a.accepted !== false && a.saving !== null && a.saving > 0).sort((a, b) => (b.saving ?? 0) - (a.saving ?? 0));
     const top = winners[0];
     if (top) {
@@ -980,6 +1014,7 @@ export async function runCouponSearch(input: CouponInput): Promise<CouponOutcome
   if (stoppedEarly === "captcha") {
     return result("captcha", "Stopped: the page asks for a CAPTCHA. Complete it yourself.");
   }
+  if (baseline === null) return result(stoppedEarly ?? "done", haltNote || "No code was confirmed.");
   if (!best || best.total === null) {
     await tester.finish(null).catch(() => undefined);
     const message =
@@ -1177,6 +1212,9 @@ export function couponSummary(o: CouponOutcome, discovery?: DiscoveryInfo): stri
     if (o.best.conditions) out.push("Conditions seen with it: " + o.best.conditions + ".");
     if (!o.best.combo && o.best.origin === "guess") out.push("It was a guess, not a code posted online.");
     else if (!o.best.combo && o.best.origin === "remembered") out.push("It worked on this store before.");
+  } else if (o.baseline === null && (o.status === "done" || o.status === "stopped")) {
+    out.push("I tested " + tested + found + ". The page showed no total, so I couldn't measure savings.");
+    if (!o.note) out.push("No code was confirmed.");
   } else if (o.status === "done" || o.status === "stopped") {
     out.push(
       "I tested " + tested + found + " and none lowered your total" + (o.baseline !== null ? " of " + money(o.baseline) : "") + ", so your cart is unchanged." +

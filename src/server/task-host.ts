@@ -6,6 +6,8 @@
 // and saves the outcome to the conversation. The runner's page calls go
 // through the content scripts of that tab; nothing here touches page text.
 import { runTask, type ConfirmDecision, type ConfirmRequest, type OverlayCommand, type OverlayState, type TaskEvent, type TaskLogStatus, type TaskStatus } from "../agent/task";
+import { change, expand, library, type WorkflowRun } from "../workflows/library";
+import { runWorkflow, type Plan } from "../workflows/runner";
 import { AgentControl } from "../agent/control";
 import { BridgeError, envelope, type MessageSender } from "../bridge/messages";
 import type { PortLike } from "../bridge/port";
@@ -62,6 +64,9 @@ export interface PendingPrompt {
 }
 
 export interface TaskView {
+  startedAt: number;
+  workflowId?: string;
+  pauseAfterStep?: boolean;
   task_id: string;
   tab_id: number;
   goal: string;
@@ -108,7 +113,7 @@ export class TaskHost {
   /** A reopened panel: the task on this tab, running or recently finished. */
   status(tabId: number): { task?: TaskView } {
     let best: TaskRecord | undefined;
-    for (const t of this.tasks.values()) if (t.tab_id === tabId && (!best || !t.done)) best = t;
+    for (const t of this.tasks.values()) if (t.tab_id === tabId && (!best || best.done || !t.done)) best = t;
     if (!best) return {};
     const { control: _c, seq: _s, pending: _p, finished: _f, ...view } = best;
     return { task: view };
@@ -138,7 +143,7 @@ export class TaskHost {
   }
 
   /** Starts a task on a tab. Throws BridgeError when the gate refuses. */
-  async start(p: { tab_id: number; goal: string; conv?: string; source?: "panel" | "chat" }): Promise<{ task_id: string }> {
+  async start(p: { tab_id: number; goal: string; conv?: string; source?: "panel" | "chat"; workflow?: WorkflowRun }, scheduledUrl?: string): Promise<{ task_id: string }> {
     const goal = p.goal.trim();
     if (!goal) throw new BridgeError("schema-error", "goal is empty");
     if (this.running(p.tab_id)) throw new BridgeError("blocked-by-user", "A task is already running on this tab. Stop it first.");
@@ -155,6 +160,29 @@ export class TaskHost {
     // Fails here (no consent, no key) before anything is shown on the page.
     const provider = await this.deps.provider(settings.provider, settings.model);
 
+    let plan: Plan | undefined;
+    if (p.workflow) {
+      if (p.source !== "panel" || tab.incognito || !this.deps.storage) throw new BridgeError("blocked-by-user", "Open Workflows in a regular Safari tab.");
+      const run = p.workflow;
+      const workflow = (await library(this.deps.storage)).find((w) => w.id === run.id);
+      if (!workflow || workflow.name !== goal || workflow.checkpoint?.at !== run.checkpointAt) throw new BridgeError("schema-error", "Reopen the saved workflow.");
+      if (scheduledUrl) {
+        const current = await this.deps.tab(p.tab_id);
+        if (current?.incognito || current?.url !== scheduledUrl || workflow.schedule?.url !== scheduledUrl) {
+          throw new BridgeError("blocked-by-user", "The scheduled page changed.");
+        }
+      }
+      try {
+        plan = { workflow, steps: expand(workflow, run), start: run.start };
+      } catch {
+        throw new BridgeError("schema-error", "Check the workflow version and inputs.");
+      }
+      if ([...this.tasks.values()].some((t) => t.workflowId === run.id && !t.done)) {
+        throw new BridgeError("blocked-by-user", "That workflow is already running in another tab.");
+      }
+    }
+    // Two panels can both finish the asynchronous gate. Claim the slot synchronously.
+    if (this.running(p.tab_id)) throw new BridgeError("blocked-by-user", "A task is already running on this tab.");
     counter = (counter + 1) % 1_000_000;
     const task_id = "t" + this.deps.now().toString(36) + "-" + counter.toString(36);
     const control = new AgentControl();
@@ -163,6 +191,8 @@ export class TaskHost {
     const record: TaskRecord = {
       task_id,
       tab_id: tabId,
+      startedAt: this.deps.now(),
+      ...(plan ? { workflowId: plan.workflow.id, pauseAfterStep: plan.workflow.review } : {}),
       goal,
       source: p.source ?? "panel",
       state: "running",
@@ -172,7 +202,7 @@ export class TaskHost {
       finished: new Promise((r) => (resolveFinished = r)),
     };
     this.tasks.set(task_id, record);
-    this.emit(record, { kind: "started", goal });
+    this.emit(record, { kind: "started", goal, ...(scheduledUrl ? { scheduled: true } : {}) });
 
     const deps = this.deps;
     const overlayReq = (cmd: OverlayCommand): OverlayRequest => {
@@ -202,6 +232,7 @@ export class TaskHost {
     };
     const confirm = (req: ConfirmRequest): Promise<ConfirmDecision> =>
       new Promise((resolveDecision) => {
+        if (control.isStopped) return resolveDecision("deny");
         const prompt: PendingPrompt = { prompt_id: task_id + "." + (record.log.length + 1), what: req.what, site: req.site, reason: req.reason, preapproved: req.preapproved, always: !ASK_EVERY_TIME.includes(req.kind) };
         // Unanswered for two minutes (panel closed, user away): denied, so the task cannot hang.
         const timer = this.set(() => {
@@ -218,11 +249,13 @@ export class TaskHost {
         if (!this.watchers.get(tabId)?.size) void deps.openPanel().catch(() => undefined);
       });
 
-    void runTask({
+    control.signal.addEventListener("abort", () => record.pending?.resolve("deny"), { once: true });
+    const execute = (step: string, previous = "", remaining = 200_000) => runTask({
       provider,
       model: settings.model,
       ...(settings.effort ? { effort: settings.effort } : {}),
-      goal,
+      goal: step,
+      ...(plan ? { workflow: { previous }, budget: { maxTokens: Math.min(200_000, remaining) } } : {}),
       source: record.source,
       control,
       page: {
@@ -246,13 +279,34 @@ export class TaskHost {
         await savePageAccess(deps.storage, withAlwaysAllow(await deps.access(), host, kind));
       },
       confirm,
-      onEvent,
+      onEvent: (event) => {
+        if (!plan || event.kind !== "done") onEvent(event);
+      },
       log: (e) => deps.log.add({ at: deps.now(), ...e }),
       setIcon: (active) => deps.setIcon(tabId, active),
       now: deps.now,
       ...(deps.setTimer ? { setTimer: deps.setTimer } : {}),
       ...(deps.clearTimer ? { clearTimer: deps.clearTimer } : {}),
-    })
+    });
+    const result = plan ? runWorkflow(plan, {
+      control,
+      now: deps.now,
+      pauseRequested: () => !!record.pauseAfterStep,
+      progress: (text) => onEvent({ kind: "log", text, status: "note" }),
+      checkpoint: (checkpoint) => change(deps.storage!, plan.workflow.id, plan.workflow.revision, (item) => {
+        const { checkpoint: _old, ...workflow } = item!;
+        return checkpoint ? { ...workflow, checkpoint } : workflow;
+      }),
+      execute,
+    }).then((out) => {
+      if (out.status === "error") {
+        void deps.overlay(tabId, { type: "overlay:hide" }).catch(() => undefined);
+        void deps.setIcon(tabId, false).catch(() => undefined);
+      }
+      onEvent({ kind: "done", ...out });
+      return out;
+    }) : execute(goal);
+    void result
       .catch((): { status: TaskStatus; summary: string; usage: Usage } => {
         const out = { status: "error" as const, summary: "The task stopped because of an unexpected error. Nothing more was done on the page.", usage: { inputTokens: 0, outputTokens: 0 } };
         onEvent({ kind: "done", ...out });
@@ -293,6 +347,21 @@ export class TaskHost {
     task.prompt = undefined;
     void this.deps.overlay(task.tab_id, { type: "overlay:hide" }).catch(() => undefined);
     return { ok: true };
+  }
+
+  /** No page text, prompt values or action logs in the run list. */
+  workflows() {
+    return [...this.tasks.values()].flatMap((t) => !t.done && t.workflowId ? [{
+      id: t.workflowId, taskId: t.task_id, tabId: t.tab_id, name: t.goal, waiting: t.state === "waiting",
+      stage: [...t.log].reverse().find((e) => e.status === "note" && /^Step [0-9]+ of [0-9]+$/.test(e.text))?.text,
+    }] : []);
+  }
+
+  pauseAfterStep(id: string): { accepted: boolean } {
+    const task = this.tasks.get(id);
+    if (!task?.workflowId || task.done) return { accepted: false };
+    task.pauseAfterStep = true;
+    return { accepted: true };
   }
 
   decide(p: { task_id: string; prompt_id: string; decision: ConfirmDecision }): { accepted: boolean } {

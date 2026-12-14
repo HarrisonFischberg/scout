@@ -220,3 +220,41 @@ describe("task host", () => {
     expect((await f.host.outcome(task_id))?.status).toBe("stopped");
   });
 });
+
+describe("saved workflow host", () => {
+  const template = { id: "a", revision: "b", name: "Audit", steps: ["First", "Second"], minutes: 5, review: false };
+  const start = { tab_id: 1, goal: "Audit", source: "panel" as const, workflow: { id: "a", revision: "b", start: 0, values: [] } };
+  const verified: StreamEvent = { type: "tool_call", id: "finish", name: "finish", input: { summary: "Confirmed", completed: true } };
+
+  it("finishes in the worker after the popup closes and emits just one final outcome", async () => {
+    const f = fake(scripted([[verified], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    const close = f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    close();
+    expect(await f.host.outcome(task_id)).toMatchObject({ status: "done", summary: expect.stringContaining("Step 2 of 2") });
+    expect(f.host.status(1).task?.done?.status).toBe("done");
+    expect(f.storage.data.scoutWorkflows).toEqual([template]);
+    expect(f.posted.some((p) => p.kind === "done")).toBe(false);
+  });
+
+  it("requires explicit step success and leaves an interrupted checkpoint without the input or page", async () => {
+    const f = fake(scripted([[finish("Unable to finish")], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    expect((await f.host.outcome(task_id))?.status).toBe("error");
+    expect(f.posted.filter((p) => p.kind === "done")).toHaveLength(1);
+    expect(f.storage.data.scoutWorkflows).toEqual([{ ...template, checkpoint: { phase: "started", index: 0, at: expect.any(Number) } }]);
+  });
+
+  it("rejects chat-initiated, stale and concurrent runs", async () => {
+    const f = fake(scripted([[verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    await expect(f.host.start({ ...start, source: "chat" })).rejects.toThrow();
+    await expect(f.host.start({ ...start, workflow: { ...start.workflow, revision: "previous" } })).rejects.toThrow();
+    const results = await Promise.allSettled([f.host.start(start), f.host.start(start)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await f.host.stopAll();
+  });
+});

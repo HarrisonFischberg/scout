@@ -24,13 +24,14 @@ if (!g[FLAG]) {
   let refs = new Map<string, Element>();
   let pointer: Pointer | null = null;
 
-  const snapshot = (limits: { maxElements?: number; maxTextChars?: number } = {}): Snapshot => {
+  const snapshot = (limits: { maxElements?: number; maxTextChars?: number; couponScope?: boolean } = {}): Snapshot => {
     const nodeToEl = new Map<SnapNode, Element>();
     const root = fromElement(document.documentElement, nodeToEl);
     const next = new Map<string, Element>();
     const snap = buildSnapshot(root, {
       url: location.href,
       title: document.title,
+      couponScope: limits.couponScope === true,
       // Larger only on request (coupon runs), never past these caps.
       ...(typeof limits.maxElements === "number" ? { maxElements: Math.min(Math.max(limits.maxElements, 1), 1000) } : {}),
       ...(typeof limits.maxTextChars === "number" ? { maxTextChars: Math.min(Math.max(limits.maxTextChars, 1), 120_000) } : {}),
@@ -81,7 +82,7 @@ if (!g[FLAG]) {
   });
 
   g[HANDLER] = (req: ContentRequest): Promise<unknown> | Snapshot | object | null => {
-    if (req.type === "scout:snapshot") return snapshot({ maxElements: req.maxElements, maxTextChars: req.maxTextChars });
+    if (req.type === "scout:snapshot") return snapshot(req);
     if (req.type === "scout:act") {
       const shown = req.show === true ? (pointer ??= pagePointer(window)) : undefined;
       return executeAction(domPage(refs, window, shown, shown !== undefined && req.aboveSheet === true), req.action) as Promise<ActionResult>;

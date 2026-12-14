@@ -13,7 +13,7 @@ import { MAX_STORE_CODES, type StoreCode } from "./store";
 
 /** The coupon finder's view of the current tab . */
 export interface CouponPage {
-  snapshot(limits?: { maxElements?: number; maxTextChars?: number }): Promise<Snapshot>;
+  snapshot(limits?: { maxElements?: number; maxTextChars?: number; couponScope?: boolean }): Promise<Snapshot>;
   act(action: Action): Promise<ActionResult>;
   cart: CartApi;
   /** Codes the store's home page advertises, with the words around each. */
@@ -89,7 +89,7 @@ export async function tabCouponPage(tabId: number, opts: { aboveSheet?: boolean;
   };
 
   return {
-    snapshot: async (limits: { maxElements?: number; maxTextChars?: number } = {}) => (await call({ type: "scout:snapshot", ...limits })) as Snapshot,
+    snapshot: async (limits: { maxElements?: number; maxTextChars?: number; couponScope?: boolean } = {}) => (await call({ type: "scout:snapshot", ...limits })) as Snapshot,
     // Coupon runs show a pointer pressing and typing on the page, so the user can watch (owner, 2026-10-17).
     // On iPhone the panel's sheet covers the bottom half, so the pointer works in the top part (owner, 2026-10-19).
     act: async (action: Action) => (await call({ type: "scout:act", action, show: true, ...(opts.aboveSheet ? { aboveSheet: true } : {}) })) as ActionResult,

@@ -1,7 +1,7 @@
 // Prompt assembly for popup chat (T007). Page text is untrusted data: it is
 // fenced, labelled, and the system prompt says not to follow it.
 import type { ChatMessage } from "../providers/types";
-import { shareBudget } from "./tabs";
+import { pageBudgets } from "./tabs";
 import { isVideoText, VIDEO_PAGE_CHARS } from "../context/youtube";
 import { siteStarterLabel } from "../panel/suggestions";
 import type { PageImage } from "./images";
@@ -182,6 +182,9 @@ export function fencePage(page: PageContext, budget = PAGE_CHAR_BUDGET): string 
 
 export const SUMMARIZE_QUESTION =
   "Summarize this page: one or two sentences on what it is about, then 3 to 6 bullet points with the key facts.";
+export const COMPARE_QUESTION =
+  "Compare these tabs in a table. Cite each page with [n], mark missing facts as unknown, and highlight the most important differences.";
+
 /** Earlier wording, still found in saved history. */
 export const LEGACY_SUMMARIZE_QUESTIONS = ["Summarize this page in a few bullet points."];
 
@@ -195,6 +198,7 @@ export const LEGACY_EXPLAIN_QUESTIONS = ["Explain the most important points on t
 
 /** What the thread and the chats list show for a starter's long instruction; the question itself otherwise. */
 export function starterLabel(question: string): string {
+  if (question === COMPARE_QUESTION) return "Compare tabs";
   if (question === SUMMARIZE_QUESTION || LEGACY_SUMMARIZE_QUESTIONS.includes(question)) return "Summarize page";
   if (question === EXPLAIN_QUESTION || LEGACY_EXPLAIN_QUESTIONS.includes(question)) return "Explain key points";
   return siteStarterLabel(question) ?? question;
@@ -222,7 +226,7 @@ export function buildMessages(
 ): ChatMessage[] {
   const pages = page ? [page, ...extraPages] : extraPages;
   // A YouTube video's transcript has its own room, about 2 to 3 hours of speech (src/context/youtube.ts); other pages share the usual budget.
-  const plain = shareBudget(pages.filter((p) => !isVideoText(p.text, p.url)).length, PAGE_CHAR_BUDGET);
+  const plain = pageBudgets(pages.filter((p) => !isVideoText(p.text, p.url)).map((p) => p.text.length), PAGE_CHAR_BUDGET);
   let next = 0;
   const shares = pages.map((p) => (isVideoText(p.text, p.url) ? VIDEO_PAGE_CHARS : plain[next++]!));
   const fences = pages.map((p, i) => (pages.length > 1 ? "Source [" + (i + 1) + "]\n" : "") + fencePage(p, shares[i]));

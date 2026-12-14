@@ -50,7 +50,7 @@ const ENDPOINT: Record<ProviderId, string> = {
   openai: "https://api.openai.com/v1/models",
 };
 
-const CACHE_KEY = "modelCache";
+export const MODEL_CACHE_KEY = "modelCache";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function rows(json: unknown): Array<Record<string, unknown>> {
@@ -135,6 +135,11 @@ function parseCache(raw: unknown, provider: ProviderId): CacheEntry | null {
   return models.length ? { at: e.at, models } : null;
 }
 
+/** Startup only: both model pickers share a single storage snapshot. */
+export function initialModels(snapshot: Record<string, unknown>, provider: ProviderId): ModelInfo[] {
+  return parseCache(snapshot[MODEL_CACHE_KEY], provider)?.models ?? BUILTIN_MODELS[provider];
+}
+
 /**
  * The models to offer for `provider`: a fresh cache, else the live list (when
  * a key is given), else a stale cache, else the built-in list.
@@ -147,8 +152,8 @@ export async function loadModelList(
   now: number,
   opts: { refresh?: boolean } = {},
 ): Promise<ModelList> {
-  const got = storage ? await storage.get(CACHE_KEY).catch(() => ({}) as Record<string, unknown>) : {};
-  const all = (got as Record<string, unknown>)[CACHE_KEY];
+  const got = storage ? await storage.get(MODEL_CACHE_KEY).catch(() => ({}) as Record<string, unknown>) : {};
+  const all = (got as Record<string, unknown>)[MODEL_CACHE_KEY];
   const cached = parseCache(all, provider);
   if (cached && !opts.refresh && now - cached.at < CACHE_TTL_MS) return { models: cached.models, source: "cached" };
   let error: string | undefined;
@@ -156,7 +161,7 @@ export async function loadModelList(
     try {
       const models = await fetchModels(provider, apiKey, fetchFn);
       const next = { ...(all && typeof all === "object" ? (all as object) : {}), [provider]: { at: now, models } };
-      await storage?.set({ [CACHE_KEY]: next }).catch(() => undefined);
+      await storage?.set({ [MODEL_CACHE_KEY]: next }).catch(() => undefined);
       return { models, source: "live" };
     } catch (err) {
       error = err instanceof Error ? err.message : "failed";

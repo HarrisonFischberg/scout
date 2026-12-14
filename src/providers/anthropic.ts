@@ -140,7 +140,8 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         let respOut = 0;
         let respSearches = 0;
         let stop: string | undefined;
-        for await (const raw of readSse(res.body)) {
+        let finished = false;
+        events: for await (const raw of readSse(res.body)) {
           const ev = raw as Record<string, any>;
           switch (ev.type) {
             case "message_start":
@@ -264,9 +265,15 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
               if (typeof ev.delta?.stop_reason === "string") stop = ev.delta.stop_reason;
               if (typeof ev.delta?.container?.id === "string") container = ev.delta.container.id;
               break;
+            case "message_stop":
+              finished = true;
+              break events;
             case "error":
               throw new ProviderError("anthropic", "stream_error");
           }
+        }
+        if ((!finished && !stop) || stop === "max_tokens" || stop === "model_context_window_exceeded") {
+          throw new ProviderError("anthropic", "stream_error");
         }
         outputTokens += respOut;
         webSearches += respSearches;

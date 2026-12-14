@@ -333,6 +333,55 @@
       #model-menu-apple { margin-bottom: 12px; }
       .sheet-label { margin: 16px 4px 6px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
       .sheet-note { margin: 12px 4px 0; font-size: 13px; color: var(--text-muted); }
+      #workflow-dialog {
+        width: min(380px, 95vw); max-height: 92vh; box-sizing: border-box; padding: 0 16px 16px;
+        color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--hairline);
+        border-radius: 16px; box-shadow: var(--shadow); overflow-wrap: anywhere; font-size: 14px;
+      }
+      #workflow-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+      #workflow-dialog header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; background: var(--bg-surface); padding: 12px 0; }
+      #workflow-dialog h2 { margin: 0; font-size: 18px; }
+      #workflow-dialog h3 { margin: 14px 0 6px; font-size: 15px; }
+      #workflow-dialog small { display: block; color: var(--text-secondary); font-size: 13px; margin: 6px 0; }
+      #workflow-dialog label { display: block; margin: 8px 0; font-weight: 600; }
+      #workflow-dialog :is(input:not([type=checkbox]), textarea, select) {
+        display: block; width: 100%; margin-top: 4px; padding: 8px; box-sizing: border-box; font-weight: 400;
+        background: var(--bg-subtle); border: 1px solid var(--border-control); border-radius: 8px;
+      }
+      #workflow-dialog input[type=checkbox] { margin-left: 10px; vertical-align: middle; accent-color: var(--accent); }
+      #workflow-dialog .wf-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 10px; border-radius: 8px; background: var(--bg-subtle); border: 0; margin-top: 6px; }
+      #workflow-dialog .wf-choice small { flex: none; margin: 0; }
+      #workflow-dialog .wf-choice:hover { color: var(--accent-text); }
+      #workflow-dialog .wf-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+      #workflow-dialog .primary { flex: 1; }
+      #workflow-dialog button:disabled { opacity: .55; }
+      #workflow-dialog ol { padding-left: 22px; }
+      #workflow-dialog li { margin: 5px 0; }
+      #workflow-dialog li::marker { color: var(--accent-text); font-weight: 600; }
+      #workflow-dialog .wf-skip { color: var(--text-muted); text-decoration: line-through; }
+      #workflow-dialog .wf-notice { padding: 8px; border-left: 3px solid var(--accent); background: var(--bg-subtle); }
+      #workflow-dialog .wf-builder { padding: 10px 0 14px; margin-bottom: 12px; border-bottom: 1px solid var(--hairline); }
+      #workflow-dialog :is(textarea,input)::placeholder { color: var(--text-secondary); opacity: 1; }
+      #workflow-dialog .wf-builder label { margin-top: 0; }
+      #workflow-dialog .wf-builder textarea { resize: vertical; min-height: 80px; }
+      #workflow-dialog .wf-builder button, #workflow-dialog .wf-schedule button { width: 100%; min-height: 38px; }
+      #workflow-dialog .wf-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+      #workflow-dialog .wf-grid button { margin: 0; min-height: 48px; font-size: 13px; font-weight: 600; }
+      #workflow-dialog .wf-schedule { border-top: 1px solid var(--hairline); margin-top: 14px; padding: 12px 0 2px; }
+      #workflow-dialog .wf-schedule summary { cursor: pointer; color: var(--accent-text); font-weight: 600; }
+      #workflow-dialog output:not(:empty) { position: sticky; bottom: 0; display: block; padding: 8px; background: var(--bg-surface); color: var(--danger); }
+      #compare-dialog {
+        width: min(390px, 92vw); max-height: 85vh; box-sizing: border-box; padding: 16px;
+        color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 16px; box-shadow: var(--shadow);
+      }
+      #compare-dialog::backdrop { background: rgb(0 0 0 / 36%); }
+      #compare-dialog h2 { margin: 0; font-size: 17px; }
+      #compare-dialog input[type=search] { width: 100%; padding: 8px; color: inherit; background: var(--bg-subtle); border: 1px solid var(--hairline); border-radius: 8px; }
+      #compare-dialog fieldset { border: none; margin: 8px 0; padding: 0; max-height: 37vh; overflow: auto; min-width: 0; }
+      #compare-dialog label { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; overflow-wrap: anywhere; }
+      #compare-dialog label:hover { background: var(--bg-subtle); }
+      #compare-dialog small, #compare-dialog output { display: block; color: var(--text-secondary); }
+      #compare-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
       #plus-menu {
         position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 220px; margin: 0; padding: 6px;
         list-style: none; background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: var(--shadow);
@@ -540,8 +589,6 @@
            While typing they go back into the page flow, which the keyboard fit sizes. */
         html.docked #composer { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 0 10px 10px; background: var(--bg-canvas); }
         html.docked #thread { padding-bottom: calc(var(--dock-h, 0px) + 4px); }
-        #composer > #starters { padding: 0 4px 6px; }
-        html:not([data-chat-empty]) #composer > #starters { display: none; }
         /* No rubber-band bounce of the panel page itself: a drag on the panel
            moves Safari's sheet instead of first stretching the page and then
            handing over mid-gesture (owner 2026-10-18, smooth sheet drag). */
@@ -904,6 +951,81 @@
       :root[data-look="cinema"] .msg th { font-weight: 500; color: var(--text-muted); }
       :root[data-look="cinema"] .trace .attempt .code { font-family: var(--font-mono); }
 
+      /* Quiet Safari home. The same action row travels with the iPhone dock. */
+      :root[data-look]:not([data-standalone]) #chat-view > header { border: 0; padding: 6px 10px; gap: 0; }
+      :root[data-look]:not([data-standalone]) #chat-view > header picture { display: none; }
+      :root[data-look]:not([data-standalone]) #chat-view > header h1,
+      :root[data-look]:not([data-standalone]) #greeting {
+        position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+      }
+      :root[data-look] #chats-open { margin-right: auto; }
+      :root[data-look] #chat-view > header .icon-btn { background: transparent; border: 0; box-shadow: none; color: var(--text-muted); }
+      :root[data-look] #chat-view > header .icon-btn:hover { color: var(--text-primary); background: var(--bg-subtle); }
+      :root[data-look]:not([data-standalone]) #empty .scout-mark {
+        margin: auto; padding: 0; width: clamp(38px, 8vh, 55px); height: auto; min-height: 0; flex-shrink: 1;
+        background: transparent; fill: var(--bg-canvas); stroke: var(--text-muted); stroke-width: 4; opacity: .78;
+      }
+      :root[data-look]:not([data-standalone]) #empty .scout-mark .hub { fill: var(--text-muted); }
+      #page-tools { margin: 0 3px 8px; }
+      #page-site { display: flex; align-items: center; gap: 6px; margin: 0 6px 6px; color: var(--text-muted); font-size: 12px; }
+      #page-site :is(svg.i,.site-icon) { width: 15px; height: 15px; border-radius: 4px; }
+      #page-domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      #page-actions[inert] { visibility: hidden; }
+      :root[data-look] #page-actions :is(#starters,#site-suggestions),
+      :root[data-look] #page-actions li { display: contents; }
+      :root[data-look] #page-actions button {
+        display: inline-flex; gap: 6px; align-items: center; justify-content: center; white-space: nowrap;
+        width: auto; min-height: 32px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--hairline);
+        background: var(--bg-surface); color: var(--text-primary); box-shadow: none;
+        font: 500 13px/1.3 -apple-system,system-ui,sans-serif;
+      }
+      :root[data-look] #page-actions button svg.i { order: -1; width: 15px; height: 15px; padding: 0; background: none; color: var(--text-secondary); }
+      :root[data-look] #page-actions button:hover:not(:disabled) { background: var(--bg-subtle); border-color: var(--border-control); }
+      :root[data-look] #page-actions button:active:not(:disabled) { background: var(--selected); }
+      :root[data-look] #page-actions button:focus-visible { outline-offset: 1px; }
+      #jump-latest { position: absolute; bottom: calc(100% + 8px); right: 12px; z-index: 1; display: grid;
+        place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border-control);
+        background: var(--bg-surface); box-shadow: 0 2px 8px #0002; }
+      #composer:has(#plus-menu:not([hidden]), #mention-list:not([hidden])) #jump-latest { display: none; }
+      @media (pointer: coarse) {
+        :root[data-look] #page-actions button { min-height: 44px; }
+        #jump-latest { width: 44px; height: 44px; }
+      }
+      @media (max-width: 370px) {
+        :root[data-look] #page-actions button { padding: 0 8px; font-size: 12px; }
+      }
+      @media (max-height: 400px) {
+        #page-site { display: none; }
+      }
+      :root[data-look] .composer-box { border-radius: 21px; padding: 10px; border: 1px solid var(--hairline); box-shadow: 0 2px 5px #0001; }
+      :root[data-look] #question { font: 16px/1.45 -apple-system,system-ui,sans-serif; padding: 5px 7px; }
+      :root[data-look] #question::placeholder { font: inherit; }
+      :root[data-look] .composer-box:has(#question:focus-visible) { border-color: var(--border-control); box-shadow: 0 0 0 1px var(--border-control); }
+      :root[data-look] .composer-foot > #model-pill { margin-left: auto; margin-right: 4px; }
+      :root[data-look] .composer-foot { gap: 4px; align-items: center; }
+      :root[data-look] .composer-foot .segmented { background: var(--bg-canvas); padding: 2px; border-radius: 24px; align-self: center; }
+      :root[data-look] .composer-foot .segmented label { border-radius: 24px; }
+      :root[data-look] .composer-foot .round { border: 0; border-radius: 50%; }
+      :root[data-look] :is(#plus,#mic,#model-pill) { background: transparent; border: 0; color: var(--text-secondary); padding: 0 4px; }
+      :root[data-look] #model-pill { font: 12px -apple-system,system-ui,sans-serif; text-transform: none; letter-spacing: normal; }
+      :root[data-look] .composer-box:has(#question:placeholder-shown) #send,
+      :root[data-look] #send:disabled { opacity: 1; background: var(--text-primary); color: var(--bg-canvas); }
+      :root[data-look] #mic[aria-pressed=true] { background: var(--accent); color: var(--accent-on); }
+      @media (prefers-color-scheme: dark) {
+        :root:is([data-look="glasshouse"],[data-look="nightops"]) {
+          --bg-canvas: #15171b; --bg-surface: #202227; --bg-subtle: #2c2f35; --hairline: #393c42;
+          --text-primary: #e9ebef; --text-secondary: #b6bac2; --text-muted: #a0a4ac; --selected: #303339;
+        }
+      }
+      @media (pointer: coarse) {
+        :root[data-look] #chat-view > header .icon-btn,
+        :root[data-look] .composer-foot :is(.round,#model-pill,.segmented label) { min-height: 44px; min-width: 44px; }
+        :root[data-look] .composer-foot { gap: 1px; }
+        :root[data-look] .composer-foot .segmented { padding: 0; }
+        :root[data-look] #composer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+        :root[data-look]:not(.docked) #composer { margin-bottom: 0; }
+      }
     </style>
     <script src="popup.js" defer></script>
   </head>
@@ -925,8 +1047,8 @@
         <button id="new-chat" class="icon-btn" type="button" aria-label="New chat">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
         </button>
-        <button id="settings-open" class="icon-btn" type="button" aria-label="Settings">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+        <button id="settings-open" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h.1M12 12h.1M20 12h.1" stroke-width="3.5"/></svg>
         </button>
       </header>
 
@@ -978,12 +1100,7 @@
             <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>
             <span><b>Your key works.</b> Try Summarize this page.</span>
           </p>
-          <ul id="starters" aria-label="Suggestions">
-            <li><button type="button" data-prompt="summarize"><span>Summarize this page</span>
-              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5 8.5 15.5M8.5 10v5.5H14"/></svg></button></li>
-            <li><button type="button" data-prompt="explain"><span>Explain the key points</span>
-              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5 8.5 15.5M8.5 10v5.5H14"/></svg></button></li>
-          </ul>
+
         </section>
 
         <div id="log" role="log" aria-label="Conversation" aria-live="polite"></div>
@@ -1015,12 +1132,36 @@
       <p id="status" class="hint" role="status">Loading…</p>
 
       <form id="composer" hidden>
+        <button id="jump-latest" type="button" title="Jump to latest" aria-label="Jump to latest" hidden>
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+        </button>
+        <div id="page-tools" hidden>
+          <div id="page-site">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+            <span id="page-domain"></span>
+          </div>
+          <div id="page-actions">
+            <button id="page-coupon" type="button" hidden>
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 12 20 3 11V3h8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Find coupons
+            </button>
+            <ul id="starters" aria-label="Suggestions">
+              <li><button type="button" data-prompt="summarize" aria-label="Summarize this page">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h12M4 20h7"/></svg>Summarize</button></li>
+              <li><button type="button" data-prompt="explain" aria-label="Key points — Explain the key points">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>Key points</button></li>
+            </ul>
+            <ul id="site-suggestions" aria-label="Suggestions for this site" hidden></ul>
+          </div>
+        </div>
         <div class="composer-box">
-          <!-- Anchored to the question box, not the composer: on iPhone the composer also
-               holds Summarize / Explain (src/panel/dock.ts), and the menu opened above those. -->
+          <!-- Anchor the plus menu directly to the question box. -->
           <ul id="plus-menu" aria-label="More actions" hidden>
             <li><button id="img-add" type="button">
               <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></svg>Add image</button></li>
+            <li><button id="workflows" type="button" aria-haspopup="dialog">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="6" rx="2"/><rect x="13" y="15" width="8" height="6" rx="2"/><path d="M7 9v7a2 2 0 0 0 2 2h4M11 6h6v9"/></svg>Workflows</button></li>
+            <li><button id="compare-tabs" type="button" aria-haspopup="dialog">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16M2 9h20"/></svg>Compare tabs</button></li>
             <li><button id="coupons-run" type="button">
               <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 12 20 3 11V3h8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Find coupons</button></li>
             <li><button id="diag-menu-copy" type="button">
@@ -1028,8 +1169,7 @@
           </ul>
           <!-- Typing @ suggests tabs to attach (src/panel/attach.ts). -->
           <ul id="mention-list" role="listbox" aria-label="Tabs to attach" hidden></ul>
-          <!-- On a known shopping site, while the chat is empty (src/panel/suggestions.ts). Filled from script. -->
-          <ul id="site-suggestions" aria-label="Suggestions for this store" hidden></ul>
+
           <!-- Find coupons still running in a chat New chat left (src/popup.ts, couponAway). -->
           <button id="coupon-chip" class="chip" type="button" hidden></button>
           <div id="mode-chip" hidden>
@@ -1044,7 +1184,7 @@
           <div id="img-tray" class="img-tray" role="group" aria-label="Attached images" hidden></div>
           <input id="img-pick" type="file" accept="image/*" multiple hidden />
           <label for="question" class="sr-only">Ask about this page or describe a task</label>
-          <textarea id="question" rows="1" placeholder="What can Scout help with today?" autocomplete="off" aria-describedby="composer-help" aria-controls="mention-list"></textarea>
+          <textarea id="question" rows="1" placeholder="Ask anything…" autocomplete="off" aria-describedby="composer-help" aria-controls="mention-list"></textarea>
           <p id="composer-help" class="sr-only">Press Enter to send, Shift+Enter for a new line. Type @ to attach a tab.</p>
           <div class="composer-foot">
             <button id="plus" class="round" type="button" aria-label="More actions" aria-expanded="false" aria-controls="plus-menu">
@@ -1326,6 +1466,19 @@
         <button id="consent-allow" class="btn" type="button">Allow</button>
         <button id="consent-deny" class="btn" type="button">Not now</button>
       </div>
+    </dialog>
+    <dialog id="workflow-dialog" aria-labelledby="workflow-heading">
+      <header><h2 id="workflow-heading">Workflows</h2><button class="btn" type="button" aria-label="Close workflows">Close</button></header>
+      <section></section>
+      <output role="alert"></output>
+    </dialog>
+    <dialog id="compare-dialog" aria-labelledby="compare-heading">
+      <h2 id="compare-heading">Compare tabs</h2>
+      <p>Compare this page with up to four others. Review your question before sending.</p>
+      <input type="search" aria-label="Filter tabs" placeholder="Search by title or site" autofocus />
+      <fieldset aria-label="Other tabs"></fieldset>
+      <output aria-live="polite"></output>
+      <footer><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Prepare comparison</button></footer>
     </dialog>
   </body>
 </html>

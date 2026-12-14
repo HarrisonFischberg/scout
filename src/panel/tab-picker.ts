@@ -2,6 +2,7 @@
 // @ in the ask box, shown as chips above it, and sent with every question
 // until removed. Nothing else is read. The matching rules are in attach.ts.
 // Moved out of the panel's main() (audit 2026-11-10).
+import { comparePicker } from "./compare";
 import { MAX_EXTRA_TABS, type TabInfo } from "../chat/tabs";
 import { hostOf } from "../permissions/gate";
 import { dropMention, mentionAt, suggestTabs } from "./attach";
@@ -14,11 +15,13 @@ export interface TabPickerDeps {
   listTabs: () => Promise<TabInfo[]>;
   /** Whether typing @ suggests tabs right now (chat mode, not the full-window chat). */
   enabled: () => boolean;
+  closePlus: () => void;
   autosize: () => void;
   trace: (stage: string) => void;
 }
 
 export interface TabPicker {
+  clearTabs: () => void;
   /** Reads the open tabs again and drops attached ones that are gone. */
   loadTabs: () => Promise<void>;
   closeMentions: () => void;
@@ -150,5 +153,11 @@ export function tabPicker(d: TabPickerDeps): TabPicker {
   }
   question.addEventListener("input", updateMentions);
   question.addEventListener("blur", () => setTimeout(closeMentions, 0));
-  return { loadTabs, closeMentions, mentionKey };
+  comparePicker(d, renderAttached);
+  function clearTabs(): void {
+    closeMentions();
+    attached.clear();
+    renderAttached();
+  }
+  return { clearTabs, loadTabs, closeMentions, mentionKey };
 }

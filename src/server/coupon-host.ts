@@ -313,7 +313,7 @@ export class CouponHost {
       const no = (): void => done(false);
       r.pending = { prompt_id, resolve: done };
       this.emit(r, { kind: "trace", stage: "coupons:ask-more tried=" + tried });
-      this.emit(r, { kind: "ask", prompt_id, tried, ...(check ? { seconds: check.seconds, ...(check.best ? { best: check.best } : {}) } : {}) });
+      this.emit(r, { kind: "ask", prompt_id, tried, ...(state.noTotal ? { noTotal: true } : {}), ...(check ? { seconds: check.seconds, ...(check.best ? { best: check.best } : {}) } : {}) });
       if (signal.aborted) return done(false);
       signal.addEventListener("abort", no, { once: true });
       timeout = this.timer(no, this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS);

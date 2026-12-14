@@ -34,6 +34,7 @@ export interface Snapshot {
   text: string;
   elements: SnapElement[];
   truncated: boolean;
+  couponDialog?: boolean;
   /** Part 3: the visible area in CSS pixels, set by the content script. */
   viewport?: { width: number; height: number };
 }
@@ -43,6 +44,7 @@ export interface SnapshotOptions {
   title: string;
   maxTextChars?: number;
   maxElements?: number;
+  couponScope?: boolean;
   /** Called per element so the action executor (T009) can resolve refs. */
   onRef?: (ref: string, node: SnapNode) => void;
 }
@@ -165,7 +167,23 @@ function findLabels(node: SnapNode, out: Map<string, string>): void {
   for (const c of node.children) findLabels(c, out);
 }
 
+// Scope coupon actions before truncation so a long background page cannot
+// hide a portal-mounted dialog or supply an unrelated total or Apply button.
+function couponDialog(node: SnapNode): SnapNode | undefined {
+  if (isHidden(node) || SKIP_TAGS.has(node.tag)) return;
+  for (let i = node.children.length - 1; i >= 0; i--) {
+    const dialog = couponDialog(node.children[i]!);
+    if (dialog) return dialog;
+  }
+  if ((node.tag === "dialog" && node.attrs.open !== undefined) || node.attrs["aria-modal"] === "true" || node.attrs.role === "dialog") {
+    return node;
+  }
+  return undefined;
+}
+
 export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
+  const dialog = opts.couponScope && couponDialog(root);
+  if (dialog) root = dialog;
   const maxText = opts.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS;
   const maxEls = opts.maxElements ?? DEFAULT_MAX_ELEMENTS;
   const labels = new Map<string, string>();
@@ -188,7 +206,7 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     used += s.length;
   };
 
-  const walk = (node: SnapNode): void => {
+  const walk = (node: SnapNode, wrappingLabel = ""): void => {
     if (node.tag === "#text") {
       push(squash(node.text ?? "", maxText));
       return;
@@ -203,6 +221,12 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
       } else {
         const ref = "e" + (elements.length + 1);
         const el: SnapElement = { ref, tag: node.tag, role, name: nameOf(node, labels) };
+        if (opts.couponScope && !sensitive && (node.tag === "input" || node.tag === "textarea")) {
+          const a = node.attrs;
+          const hint = [a.placeholder, a.id && labels.get(a.id), wrappingLabel, a.name, a.id].find((v) => v && COUPON_HINT.test(v));
+          if (hint && !COUPON_HINT.test(el.name)) el.name = squash(el.name + " " + hint, MAX_NAME);
+          if (a.readonly !== undefined || a["aria-disabled"] === "true") el.disabled = true;
+        }
         if (node.tag === "input") el.type = (node.attrs.type ?? "text").toLowerCase();
         if (node.attrs.disabled !== undefined) el.disabled = true;
         if (node.tag === "a") el.href = squash(node.attrs.href ?? "", MAX_VALUE);
@@ -233,7 +257,8 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
 
     const block = BLOCK_TAGS.has(node.tag);
     if (block) push("\n");
-    for (const c of node.children) walk(c);
+    const label = opts.couponScope && node.tag === "label" ? collectText(node) : wrappingLabel;
+    for (const c of node.children) walk(c, label);
     if (block) push("\n");
   };
   walk(root);
@@ -243,7 +268,7 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     .replace(/[ \t]*\n[ \t\n]*/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
-  return { url: opts.url, title: opts.title, text, elements, truncated };
+  return { url: opts.url, title: opts.title, text, elements, truncated, ...(dialog ? { couponDialog: true } : {}) };
 }
 
 /**

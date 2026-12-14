@@ -9,6 +9,7 @@
     "tabs",
     "storage",
     "scripting",
+    "alarms",
     "nativeMessaging"
   ],
   "optional_host_permissions": [

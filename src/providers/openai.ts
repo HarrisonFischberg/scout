@@ -68,8 +68,8 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
       if (!res.body) throw new ProviderError("openai", "stream_error");
 
       const calls = new Map<string, Call>();
-      let usage = { inputTokens: 0, outputTokens: 0 };
-      for await (const raw of readSse(res.body)) {
+      let usage: { inputTokens: number; outputTokens: number } | undefined;
+      events: for await (const raw of readSse(res.body)) {
         const ev = raw as Record<string, any>;
         switch (ev.type) {
           case "response.output_text.delta":
@@ -129,12 +129,15 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
               inputTokens: ev.response?.usage?.input_tokens ?? 0,
               outputTokens: ev.response?.usage?.output_tokens ?? 0,
             };
-            break;
+            if (calls.size) throw new ProviderError("openai", "stream_error");
+            break events;
+          case "response.incomplete":
           case "response.failed":
           case "error":
             throw new ProviderError("openai", "stream_error");
         }
       }
+      if (!usage) throw new ProviderError("openai", "stream_error");
       yield { type: "usage", usage };
       yield { type: "done" };
     },

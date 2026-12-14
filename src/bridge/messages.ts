@@ -133,7 +133,15 @@ export const REQUESTS = {
   /** Reads the current tab (when allowed) and the attached tabs as cleaned Markdown (src/context). */
   "context.read": {
     senders: ["panel"],
-    payload: { object: { current_tab: "number", attached: { array: "number" }, include_current: "boolean" }, optional: ["current_tab"] },
+    payload: {
+      object: {
+        current_tab: "number",
+        attached: { array: "number" },
+        selected: { array: { object: { id: "number", url: "string" } } },
+        include_current: "boolean",
+      },
+      optional: ["current_tab", "selected"],
+    },
   },
   /** Starts an answer on the Scout server (src/server/engine.ts). Events follow on the port. */
   "chat.start": {
@@ -236,8 +244,9 @@ export const REQUESTS = {
         conv: "string",
         /** "chat": requested by the Scout server mid-answer (run_task); "panel": the user's Scout mode. */
         source: { enum: ["panel", "chat"] },
+        workflow: { object: { id: "string", revision: "string", start: "number", values: { array: "string" }, checkpointAt: "number" }, optional: ["checkpointAt"] },
       },
-      optional: ["conv", "source"],
+      optional: ["conv", "source", "workflow"],
     },
   },
   /** Stop. From the panel, or from the overlay's pill in the task's own tab. */
@@ -245,6 +254,12 @@ export const REQUESTS = {
   /** The user's answer to a sensitive-action confirmation. */
   "task.decide": { senders: ["panel"], payload: { object: { task_id: "string", prompt_id: "string", decision: { enum: ["once", "always", "deny"] } } } },
   /** The task on a tab, if any, with its log so far (a reopened panel catches up). */
+  "workflow.draft": {
+    senders: ["panel"],
+    payload: { object: { description: "string", provider: { enum: ["anthropic", "openai"] }, model: "string" } },
+  },
+  "task.workflows": { senders: ["panel"], payload: { object: {} } },
+  "task.pauseAfterStep": { senders: ["panel"], payload: { object: { task_id: "string" } } },
   "task.status": { senders: ["panel"], payload: { object: { tab_id: "number" } } },
   // ---------- Find coupons (src/server/coupon-host.ts): runs in the worker, so it outlives the panel ----------
   /** Starts a coupon run on a tab. Events follow on the port after task.watch. */
@@ -340,6 +355,7 @@ export const WORKER_EVENTS = {
       currency: "string",
       prompt_id: "string",
       tried: "number",
+      noTotal: "boolean",
       /** A checkpoint ask (src/coupons/finder.ts): seconds so far, and the best code so far. */
       seconds: "number",
       best: "string",
@@ -358,7 +374,7 @@ export const WORKER_EVENTS = {
       web_searches: "number",
     },
     optional: [
-      "text", "step", "attempt", "currency", "prompt_id", "tried", "seconds", "best", "stage", "at_ms", "url", "status", "message", "outcome", "summary", "tone", "status_text",
+      "text", "step", "attempt", "currency", "prompt_id", "tried", "noTotal", "seconds", "best", "stage", "at_ms", "url", "status", "message", "outcome", "summary", "tone", "status_text",
       "input_tokens", "output_tokens", "web_searches",
     ],
   },
@@ -368,6 +384,7 @@ export const WORKER_EVENTS = {
       tab_id: "number",
       seq: "number",
       kind: { enum: ["started", "state", "log", "confirm", "done"] },
+      scheduled: "boolean",
       goal: "string",
       state: { enum: ["running", "waiting"] },
       text: "string",
@@ -383,7 +400,7 @@ export const WORKER_EVENTS = {
       input_tokens: "number",
       output_tokens: "number",
     },
-    optional: ["goal", "state", "text", "status", "prompt_id", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens"],
+    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens"],
   },
 } as const satisfies Record<string, Schema>;
 

@@ -180,29 +180,38 @@ test("summarize button works", async ({ page }) => {
 });
 
 test("scrolling up while an answer types out stays where the user put it", async ({ page }) => {
+  // Hold the final event until both reading and explicitly following are checked.
+  await page.addInitScript(() => {
+    const fetchPage = window.fetch;
+    window.fetch = async (url, init) => {
+      if (!String(url).includes("/v1/messages")) return fetchPage(url, init);
+      const stream = new ReadableStream({
+        start(controller) {
+          const text = Array.from({ length: 80 }, (_, i) => "Paragraph " + (i + 1) + " of the summary, with enough words to wrap.").join("\n\n");
+          const event = (data: unknown) => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(data) + "\n\n"));
+          event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+          event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+          window.addEventListener("finish-stream", () => {
+            event({ type: "content_block_stop", index: 0 });
+            event({ type: "message_stop" });
+            controller.close();
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    };
+  });
   await openPopup(page, { key: "sk-test-synthetic" });
-  const long = Array.from({ length: 40 }, (_, i) => "Paragraph " + (i + 1) + " of the summary, with enough words to wrap.").join("\n\n");
-  await page.unroute("https://api.anthropic.com/**");
-  await page.route("https://api.anthropic.com/**", (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: "text/event-stream",
-      body: sse([
-        { type: "message_start", message: { usage: { input_tokens: 30, output_tokens: 1 } } },
-        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: long } },
-        { type: "content_block_stop", index: 0 },
-        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 400 } },
-        { type: "message_stop" },
-      ]),
-    }),
-  );
   await page.getByRole("button", { name: "Summarize this page" }).click();
   const thread = page.locator("#thread");
   const gap = (): Promise<number> => thread.evaluate((t) => t.scrollHeight - t.scrollTop - t.clientHeight);
-  // While it types, the thread follows the new text.
+  // Long answers stop following when the first screen fills.
   await expect.poll(() => thread.evaluate((t) => t.scrollHeight > t.clientHeight + 200), { timeout: 15_000 }).toBe(true);
-  expect(await gap()).toBeLessThan(24);
+  expect(await gap()).toBeGreaterThan(100);
+  const opening = await page.locator("#log .assistant").first().boundingBox();
+  expect(opening!.y).toBeGreaterThanOrEqual((await thread.boundingBox())!.y);
+  await page.getByRole("button", { name: "Jump to latest" }).click();
+  await expect.poll(gap).toBeLessThan(24);
   // A small scroll up near the bottom (scrollbar drag, end of a touch drag) is not snapped back.
   await thread.evaluate((t) => (t.scrollTop -= 10));
   const nudged = await thread.evaluate((t) => t.scrollTop);
@@ -219,7 +228,9 @@ test("scrolling up while an answer types out stays where the user put it", async
   // Scrolling back to the bottom follows the new text again.
   await page.mouse.wheel(0, 100_000);
   await page.waitForTimeout(500);
-  expect(await gap()).toBeLessThan(24);
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-stream")));
+  await expect(thread).toContainText("Paragraph 80");
+  await expect.poll(gap).toBeLessThan(24);
 });
 
 test("keyboard only: type, Enter sends, focus returns to the field", async ({ page }) => {
@@ -314,9 +325,10 @@ test.describe("touch device", () => {
   });
 });
 
-test("on Mac the chat header keeps the icon and the name", async ({ page }) => {
+test("Mac home centers the truck and retains the accessible name", async ({ page }) => {
   await openPopup(page, { key: "sk-test-synthetic" });
-  await expect(page.locator("#chat-view > header img")).toBeVisible();
+  await expect(page.locator("#chat-view > header img")).toBeHidden();
+  await expect(page.locator("#empty .scout-mark")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Scout AI Assistant", level: 1 })).toBeVisible();
 });
 
@@ -436,4 +448,50 @@ test("key and Apple Intelligence: an image question skips Apple and goes to the 
   await expect(page.getByText("with free shipping.")).toBeVisible();
   expect(bodies).toHaveLength(1);
   expect(await page.evaluate(() => (globalThis as unknown as { __applePrompts?: string[] }).__applePrompts ?? [])).toEqual([]);
+});
+
+test("a clean early EOF keeps partial text and offers Continue without replaying the request", async ({ page }) => {
+  await openPopup(page, { key: "sk-test-synthetic" });
+  let calls = 0;
+  await page.route("https://api.anthropic.com/v1/messages", (r) => {
+    calls++;
+    return r.fulfill({
+      contentType: "text/event-stream",
+      body: sse([
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half an answer" } },
+      ]),
+    });
+  });
+  await page.getByRole("button", { name: "Summarize this page" }).click();
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+  await expect(page.getByRole("log")).toContainText("Half an answer");
+  expect(calls).toBe(1);
+});
+
+test.describe("iPhone reading position", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 393, height: 390 } });
+  for (const starter of ["Summarize this page", "Explain the key points"]) {
+    test(starter + " keeps the opening in view after a buffered answer completes", async ({ page }) => {
+      if (starter.startsWith("Explain")) await page.emulateMedia({ reducedMotion: "reduce" });
+      await openPopup(page, { key: "sk-test-synthetic" });
+      const text = Array.from({ length: 45 }, (_, i) => "Point " + (i + 1) + " about this article.").join("\n\n");
+      await page.route("https://api.anthropic.com/v1/messages", (r) => r.fulfill({
+        status: 200, contentType: "text/event-stream", body: sse([
+          { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+          { type: "content_block_stop", index: 0 }, { type: "message_stop" },
+        ]),
+      }));
+      await page.getByRole("button", { name: starter }).tap();
+      await expect(page.locator("#log")).toContainText("Point 45");
+      const opening = page.locator(".assistant p").first();
+      await expect(opening).toBeInViewport({ ratio: 0.95 });
+      await page.setViewportSize({ width: 393, height: 680 });
+      await expect(opening).toBeInViewport({ ratio: 0.95 });
+      await page.locator("#jump-latest").tap();
+      await expect(page.locator(".assistant p").last()).toBeInViewport();
+      await expect(page.locator("#jump-latest")).toBeHidden();
+    });
+  }
 });

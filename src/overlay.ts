@@ -101,6 +101,7 @@ const STYLE_TEXT = `
 .wash { position: absolute; inset: 0; pointer-events: none; transition: opacity ${FADE_OUT_MS}ms ease; }
 /* While Scout waits for the user (a human check, a confirmation) the glow steps
    aside and only the pill stays; it comes back when Scout carries on (owner, 2026-10-24). */
+.layer.waiting.panel-closed { display: none; }
 .layer.waiting .wash { opacity: 0; }
 .layer.waiting .glow, .layer.waiting .orb, .layer.waiting .sparkle { animation-play-state: paused; }
 .layer.hidden-tab .glow, .layer.hidden-tab .orb, .layer.hidden-tab .sparkle { animation-play-state: paused; }
@@ -217,7 +218,7 @@ if (!g[FLAG]) {
   let taskId = "";
   let state: State = "running";
   let shown = false;
-  let removeTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelRemoval: (() => void) | null = null;
   let markers = 0;
   /** Lets go of the worker (src/bridge/run-port.ts); set while the overlay shows. */
   let held: { taskId: string; release: () => void } | null = null;
@@ -330,14 +331,15 @@ if (!g[FLAG]) {
     field.replaceChildren(...dots);
   };
 
-  const setState = (next: State): void => {
+  const setState = (next: State, panelOpen = true): void => {
     state = next;
     if (!layer || !label) return;
     label.textContent = LABEL[next];
     layer.classList.toggle("waiting", next === "waiting");
+    layer.classList.toggle("panel-closed", !panelOpen);
   };
 
-  const show = (id: string, next: State): void => {
+  const show = (id: string, next: State, panelOpen = true): void => {
     taskId = id;
     // Keeps the worker, and so the run, alive while the panel is closed; a
     // run the worker no longer has takes its glow with it.
@@ -346,18 +348,15 @@ if (!g[FLAG]) {
       const connect = browser.runtime.connect ? (info: { name: string }) => browser.runtime.connect!(info) : undefined;
       held = { taskId: id, release: holdRun(connect, id, () => hide()) };
     }
-    if (removeTimer) {
-      clearTimeout(removeTimer);
-      removeTimer = null;
-    }
+    cancelRemoval?.();
     const fresh = !shown || !host?.isConnected;
     mount();
     if (fresh) scatter();
-    setState(next);
+    setState(next, panelOpen);
     layer!.classList.toggle("hidden-tab", document.hidden);
     shown = true;
     // Next frame, so the fade-in transition runs from opacity 0.
-    requestAnimationFrame(() => layer?.classList.add("on"));
+    requestAnimationFrame(() => { if (shown) layer?.classList.add("on"); });
   };
 
   const hide = (): void => {
@@ -367,16 +366,12 @@ if (!g[FLAG]) {
     shown = false;
     const fading = layer;
     layer.classList.remove("on");
-    if (removeTimer) clearTimeout(removeTimer);
+    cancelRemoval?.();
     // Gone from the page once the fade-out ends (400 ms, within the 500 ms the
     // spec allows): on the transition's own end event, with a timer as the
     // fallback for reduced motion (no transition) or a page that drops the event.
-    let removed = false;
     const remove = (): void => {
-      if (removed) return;
-      removed = true;
-      removeTimer = null;
-      fading.removeEventListener("transitionend", remove);
+      cancelRemoval?.();
       try {
         if (host?.matches(":popover-open")) (host as HTMLElement & { hidePopover(): void }).hidePopover();
       } catch {
@@ -385,7 +380,12 @@ if (!g[FLAG]) {
       host?.remove();
     };
     fading.addEventListener("transitionend", remove, { once: true });
-    removeTimer = setTimeout(remove, FADE_OUT_MS);
+    const timer = setTimeout(remove, FADE_OUT_MS);
+    cancelRemoval = () => {
+      clearTimeout(timer);
+      fading.removeEventListener("transitionend", remove);
+      cancelRemoval = null;
+    };
   };
 
   const marker = (x: number, y: number): void => {
@@ -402,10 +402,10 @@ if (!g[FLAG]) {
   g[OVERLAY_HANDLER] = (req: OverlayRequest): unknown => {
     switch (req.type) {
       case "overlay:show":
-        show(req.taskId, req.state);
+        show(req.taskId, req.state, req.panelOpen);
         return true;
       case "overlay:state":
-        if (shown) setState(req.state);
+        if (shown) setState(req.state, req.panelOpen);
         return shown;
       case "overlay:marker":
         if (shown) marker(req.x, req.y);

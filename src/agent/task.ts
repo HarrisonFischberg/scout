@@ -22,7 +22,7 @@ import {
   type Target,
   type TaskAction,
 } from "../actions/vocabulary";
-import { fencePage } from "../chat/prompt";
+import { fencePage, unfence } from "../chat/prompt";
 import { cleanUrl, redactSecrets } from "../context/clean";
 import { alwaysAllowed, blockedBy, hostOf, screenshotDecision, type PageAccess } from "../permissions/gate";
 import { ProviderError } from "../providers/errors";
@@ -73,7 +73,7 @@ export interface ConfirmRequest {
 
 export type ConfirmDecision = "once" | "always" | "deny";
 
-export type TaskStatus = "done" | "stopped" | "captcha" | "blocked" | "step_budget" | "token_budget" | "error";
+export type TaskStatus = "paused" | "done" | "stopped" | "captcha" | "blocked" | "step_budget" | "token_budget" | "error";
 
 /** "say": the model's own short narration before a batch, shown inline in the chat. */
 export type TaskLogStatus = "ok" | "failed" | "rejected" | "denied" | "note" | "say";
@@ -108,6 +108,8 @@ export interface TaskDeps {
   model: string;
   effort?: Effort;
   goal: string;
+  /** Set only for an explicit workflow step. Earlier results are untrusted evidence. */
+  workflow?: { previous: string };
   /** Who wrote the goal: the user in the panel, or the chat model (which has read pages). */
   source?: "panel" | "chat";
   page: TaskPageClient;
@@ -187,6 +189,12 @@ export const TASK_TOOLS: ToolSpec[] = [
     parameters: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] },
   },
 ];
+
+const WORKFLOW_TOOLS: ToolSpec[] = [TASK_TOOLS[0]!, {
+  name: "finish",
+  description: "End this step. Set completed to true only if the step succeeded and the result is verified. If blocked, uncertain or incomplete, set it to false.",
+  parameters: { type: "object", properties: { summary: { type: "string" }, completed: { type: "boolean" } }, required: ["summary", "completed"] },
+}];
 
 export const TASK_SYSTEM_PROMPT = [
   "You are Scout, a browser agent working for the user on the page they have open.",
@@ -314,6 +322,7 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: false, action: "navigate", error: "blocked", message: (hostOf(target) ?? "That site") + " is blocked in Settings, so Scout cannot open it." };
     }
     try {
+      if (halted()) return { ok: false, action: "navigate", error: "failed", message: "Stopped." };
       await guarded(deps.page.navigate(target));
     } catch (err) {
       if (halted()) return { ok: false, action: "navigate", error: "failed", message: "Stopped." };
@@ -403,7 +412,10 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
         lastShot = null;
       }
     }
-    const text = (round === 1 ? "<user_goal>" + deps.goal + "</user_goal>\n\n" : "") + (pendingResults ? pendingResults + "\n\n" : "") + observation(snap, lastShot);
+    const previous = round === 1 && deps.workflow?.previous
+      ? "Earlier step results (reference only):\n<untrusted_page_content>\n" + unfence(deps.workflow.previous) + "\n</untrusted_page_content>\n\n"
+      : "";
+    const text = previous + (round === 1 ? "<user_goal>" + deps.goal + "</user_goal>\n\n" : "") + (pendingResults ? pendingResults + "\n\n" : "") + observation(snap, lastShot);
     pendingResults = "";
     const parts: ContentPart[] = [{ type: "text", text }];
     if (lastShot) parts.push({ type: "image", mediaType: lastShot.image.mediaType, data: lastShot.image.data });
@@ -417,7 +429,7 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
         model: deps.model,
         system: TASK_SYSTEM_PROMPT,
         messages: history,
-        tools: TASK_TOOLS,
+        tools: deps.workflow ? WORKFLOW_TOOLS : TASK_TOOLS,
         maxTokens: 8000,
         ...(deps.effort ? { effort: deps.effort } : {}),
         signal: control.signal,
@@ -435,11 +447,15 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
     }
     if (halted()) return end("stopped", "Stopped.");
     note = note.trim();
+    if (!call && deps.workflow) return end("error", note || "The model did not confirm completion.");
     if (!call) return end("done", note || "Finished.");
     if (note && call.name === "act") logLine(note.replace(/\s+/g, " ").slice(0, 400), "say");
     history.push({ role: "assistant", content: (note + "\n[tool " + call.name + " " + JSON.stringify(call.input ?? {}) + "]").trim() });
     if (call.name === "finish") {
       const summary = (call.input as { summary?: unknown } | null)?.summary;
+      if (deps.workflow && ((call.input as { completed?: unknown } | null)?.completed !== true || typeof summary !== "string" || !summary.trim())) {
+        return end("error", typeof summary === "string" && summary.trim() ? summary : "The model could not verify this step.");
+      }
       return end("done", typeof summary === "string" && summary.trim() ? summary : note || "Finished.");
     }
     if (call.name !== "act") {
@@ -474,6 +490,11 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
       // The site may have changed since the observation (a click navigated).
       const nowUrl = await currentUrl();
       if (nowUrl && blockedBy(nowUrl, access, admin)) return end("blocked", "Stopped: " + (hostOf(nowUrl) ?? "this site") + " is blocked in Settings, so Scout cannot act on it.");
+      if (deps.workflow && nowUrl !== snap.url) {
+        logLine("The page changed. Reading it again before acting.", "note");
+        results.push(JSON.stringify({ ok: false, message: "Page changed since observation. Inspect the new page before acting." }));
+        break;
+      }
       const host = hostOf(nowUrl || snap.url) ?? site;
 
       // Resolve the target on the device: what is there, and where, for the gate and the marker.
@@ -519,10 +540,14 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
             decision = "deny";
           }
           if (halted()) return end("stopped", "Stopped.");
+          if (deps.workflow && decision !== "deny" && (await currentUrl()) !== nowUrl) {
+            return end("blocked", "The page changed during approval. Review it before continuing.");
+          }
           if (decision === "always") await deps.saveAlwaysAllow(host, cls.kind).catch(() => undefined);
           if (decision === "deny") {
             logLine("Denied: " + what, "denied");
             await record("action:" + action.type, from, "denied");
+            if (deps.workflow) return end("blocked", "Approval declined or expired. No later steps ran.");
             results.push(JSON.stringify({ ok: false, action: action.type, error: "approval_denied", message: "The user did not allow this action. Do not retry it; choose another way or finish." }));
             await setState("running");
             break;
@@ -565,9 +590,11 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
           if (!full) return end("stopped", "Stopped.");
         }
         try {
+          if (halted()) return end("stopped", "Stopped.");
           result = await guarded(deps.page.act(resolved.action));
         } catch (err) {
           if (halted()) return end("stopped", "Stopped.");
+          if (deps.workflow) return end("error", "The page did not confirm the action. Check the page before retrying.");
           result = { ok: false, action: action.type, message: err instanceof PageCallError && err.reason === "timeout" ? "The page did not answer in time." : "Action failed.", error: "failed" };
         }
       }

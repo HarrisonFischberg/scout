@@ -26,6 +26,12 @@ interface BrowserContentScript {
 }
 
 declare const browser: {
+  alarms?: {
+    create(name: string, options: { periodInMinutes: number }): void | Promise<void>;
+    get(name: string): Promise<{ name: string } | undefined>;
+    clear(name: string): Promise<boolean>;
+    onAlarm: { addListener(fn: (alarm: { name: string }) => void): void };
+  };
   runtime: {
     // Optional where the e2e stubs leave them out; the popup degrades without them.
     id?: string;

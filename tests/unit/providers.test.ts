@@ -455,3 +455,24 @@ describe("paused server-tool turns (pause_turn)", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("interrupted provider responses", () => {
+  for (const id of ["anthropic", "openai"] as const) {
+    it(id + " keeps text and rejects a clean EOF without a terminal event", async () => {
+      const frame = id === "anthropic"
+        ? { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial" } }
+        : { type: "response.output_text.delta", delta: "Partial" };
+      const stream = createProvider(id, { apiKey: "k", fetch: async () => sse([frame]) }).stream(req);
+      expect((await stream.next()).value).toEqual({ type: "text", delta: "Partial" });
+      await expect(stream.next()).rejects.toMatchObject({ code: "stream_error" });
+    });
+
+    it(id + " rejects output cut short by the model limit", async () => {
+      const frame = id === "anthropic"
+        ? { type: "message_delta", delta: { stop_reason: "max_tokens" } }
+        : { type: "response.incomplete" };
+      const stream = createProvider(id, { apiKey: "k", fetch: async () => sse([frame]) }).stream(req);
+      await expect(collect(stream)).rejects.toMatchObject({ code: "stream_error" });
+    });
+  }
+});

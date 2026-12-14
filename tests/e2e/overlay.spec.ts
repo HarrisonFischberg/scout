@@ -258,7 +258,8 @@ test.describe("on iPhone", () => {
       return { overlay: r(o), pointer: r(p), height: window.innerHeight };
     });
     expect(boxes.overlay.topLayer).toBe(false);
-    expect(boxes.overlay.bottom).toBe(boxes.height);
+    // innerHeight is integral, while a zoomed WebKit viewport has fractional bounds.
+    expect(Math.abs(boxes.overlay.bottom - boxes.height)).toBeLessThan(1);
     expect(boxes.pointer).toMatchObject({ w: 0, h: 0, topLayer: false });
     // The pill is on screen, at the very bottom.
     const pill = await inShadow(page, (root) => {
@@ -301,4 +302,21 @@ test("on a page with a strict style policy the overlay covers the page and the p
   });
   expect(pointer).toEqual({ position: "fixed", width: "0px" });
   await expect(page.getByRole("button", { name: "Apply" })).toBeVisible();
+});
+
+test("closing a waiting panel removes the pill from view and hit testing until work resumes", async ({ page }) => {
+  await load(page);
+  await overlay(page, { type: "overlay:show", taskId: "coupons:1", state: "waiting", panelOpen: true });
+  const pill = host(page).locator(".pill");
+  await expect(pill).toBeVisible();
+  const rect = (await pill.boundingBox())!;
+  await overlay(page, { type: "overlay:state", state: "waiting", panelOpen: false });
+  await expect(pill).toBeHidden();
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x + 10, y + 10)?.hasAttribute("data-scout-overlay"), rect)).toBe(false);
+  expect((await status(page)).shown).toBe(true);
+  await overlay(page, { type: "overlay:state", state: "running" });
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText("Working");
+  await overlay(page, { type: "overlay:hide" });
+  await expect(host(page)).not.toBeAttached();
 });
