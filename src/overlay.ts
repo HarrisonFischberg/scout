@@ -156,8 +156,6 @@ const STYLE_TEXT = `
   .pill { bottom: max(12px, env(safe-area-inset-bottom)); padding: 3px 3px 3px 12px; }
   .pill button.stop { width: 44px; height: 44px; }
 }
-/* A fading pill must release the page immediately. */
-.layer:not(.on) .pill { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .glow { animation: none; }
   .orb { animation: none; opacity: calc(var(--peak) * 0.7); transform: translate(-50%, -50%); }
@@ -268,7 +266,7 @@ if (!g[FLAG]) {
     stopBtn.title = "Stop";
     // The toast keeps one control, Stop (the panel has Stop too; no Take control, owner 2026-10-20).
     stopBtn.addEventListener("click", (e) => {
-      if (!e.isTrusted) return;
+      if (!e.isTrusted || !shown) return;
       send("stop");
       hide();
     });
@@ -363,6 +361,7 @@ if (!g[FLAG]) {
     mount();
     if (fresh) scatter();
     setState(next, panelOpen);
+    layer!.inert = false;
     layer!.classList.toggle("hidden-tab", document.hidden);
     shown = true;
     // Next frame, so the fade-in transition runs from opacity 0.
@@ -374,6 +373,9 @@ if (!g[FLAG]) {
     held = null;
     if (!layer || !host) return;
     shown = false;
+    // Stop and the entire pill release clicks and keyboard focus immediately.
+    // The visual fade starts on a separate frame and must not gate interaction.
+    layer.inert = true;
     const fading = layer;
     layer.classList.remove("on");
     cancelRemoval?.();

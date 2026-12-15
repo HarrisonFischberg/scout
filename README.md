@@ -6,11 +6,9 @@
 
 Your AI assistant in the browser: summarize pages, ask questions, compare tabs, fill forms and find coupons with your own AI key.
 
-Scout is on the [App Store](https://apps.apple.com/app/id6826015732) for
-Safari on iPhone and iPad, and on
-[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/scout-ai-assistant/).
-The Mac version is in App Review, and a Chrome version built from the same code
-is coming. (Formerly Scout for Safari.)
+Get Scout for Safari on Mac, iPhone and iPad from the [App Store](https://apps.apple.com/app/id6826015732).
+You can also install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/scout-ai-assistant/caikkmphilipfklcjilcpilcecelbdap)
+or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/scout-ai-assistant/).
 
 ## Screenshots
 
@@ -90,13 +88,9 @@ private tab are deleted when the tab closes. Settings > Permissions lists every
 permission with its default; all of them are enforced on the device.
 Shortcut on Mac: Control-Shift-S opens and closes it.
 
-## Install
+## Build from source
 
-Get Scout for iPhone and iPad from the
-[App Store](https://apps.apple.com/app/id6826015732), or for Firefox from
-[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/scout-ai-assistant/).
-The Mac and Chrome versions aren't in their stores yet, so build those from
-source. Every build starts with:
+To build Scout locally, install the dependencies first.
 
 ```sh
 npm ci
@@ -130,10 +124,6 @@ Extensions. You can also open `apple/SafariScout.xcodeproj` and run the
 "Scout for Safari (iOS)" scheme.
 
 ### Chrome and Firefox
-
-Firefox users can install Scout from
-[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/scout-ai-assistant/).
-The Chrome Web Store listing is on the way. To try a local build now:
 
 - **Chrome** (120 or later): `npm run build:chrome`, then open
   `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick
