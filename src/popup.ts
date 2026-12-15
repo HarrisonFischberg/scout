@@ -7,7 +7,8 @@
 // (Stop is the composer's button), and the Permissions screen in Settings.
 import { classifyQuestion, pageWords, type QuestionScope } from "./chat/intent";
 import { COMPARE_QUESTION, EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
-import { chipSources, renderMarkdown } from "./chat/markdown";
+import { trackReading } from "./chat/reading";
+import { chipSources, markdownStream, renderMarkdown } from "./chat/markdown";
 import { answerText, fillSourceCard, linkHref, savedUrl, siteIcon, siteName, type Source } from "./chat/sources";
 import { ConversationStore, type StoredMessage } from "./chat/store";
 import type { TabInfo } from "./chat/tabs";
@@ -15,7 +16,7 @@ import { formatMoney } from "./coupons/money";
 import { originLabel } from "./coupons/candidates";
 import { couponStatusText, duration } from "./coupons/finder";
 import { formatCostLine } from "./cost";
-import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, loadButtonFailures, loadCrashes, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
+import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, DIAG_KEY, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
 import { createKeychain, nativeSend, type Provider } from "./keychain";
 import { BridgeError, envelope, newRequestId, request, type Envelope } from "./bridge/messages";
 import { connectPanelPort, type PanelPort } from "./bridge/port";
@@ -34,7 +35,7 @@ import { ALL_SITES, PAGE_BUTTON_KEY, pageButtonOffered, parsePageButton, platfor
 import { DraftSaver, loadDraft, saveDraft } from "./panel/draft";
 import { conversationForTab, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
 import { summarizeChats, whenText } from "./chat/list";
-import { Consent, ensureConsent, gatedFetch } from "./settings/consent";
+import { Consent, CONSENT_KEY, ensureConsent, gatedFetch } from "./settings/consent";
 import { createProvider, textOf, type ChatMessage, type Effort, type ProviderClient, type Usage } from "./providers";
 import { checkKey, looksLikeKey } from "./providers/keytest";
 import { isKeyProblem } from "./providers/errors";
@@ -73,6 +74,8 @@ import {
   loadHistory,
   loadRatings,
   loadSettings,
+  SETTINGS_KEY,
+  MODEL_MIGRATION_KEY,
   parseSettings,
   ratingKey,
   restoreHistory,
@@ -343,7 +346,7 @@ if (STANDALONE) document.documentElement.dataset.standalone = "";
 
 // The look (src/panel/look.ts), from the synchronous cache so the panel opens in it; the saved setting confirms it in main().
 const lookCache = pageCache();
-/** iPhone and iPad (touch): Pure Apple by default (owner 2026-10-19). */
+/** A touch panel opens as a Safari sheet, without summoning the keyboard. */
 const TOUCH = matchMedia("(pointer: coarse)").matches;
 const HOME_LOOK = defaultLook(TOUCH);
 /** The question box hint on every device (owner 2026-10-19). */
@@ -394,15 +397,18 @@ async function main(): Promise<void> {
   // Start independent Safari bridges in the same turn. Only the draft and
   // conversation depend on the tab identity. Never cache keys in web storage.
   const none = {} as Record<string, unknown>;
-  const prefs = storage ? storage.get([
-    LOOK_KEY, KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY, MODEL_CACHE_KEY,
+  const startup = storage ? storage.get([
+    SETTINGS_KEY, MODEL_MIGRATION_KEY, CONSENT_KEY, LOOK_KEY, KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY, MODEL_CACHE_KEY,
     ...(__SCOUT_DEBUG__ ? [DEV_MOCK_KEY] : []),
-  ]).catch(() => none) : Promise.resolve(none);
+  ]) : Promise.resolve(none);
+  const prefs = startup.catch(() => none);
+  // Migrate only after a successful read. A bridge failure must never write defaults.
+  const settingsRead = storage ? startup.then((snapshot) => loadSettings(storage, snapshot)).catch(() => parseSettings(undefined)) : parseSettings(undefined);
   const tabRead = activeTab();
   const convRead = tabRead.then(t => storage ? conversationForTab(storage, t.id, Date.now(), t.incognito).catch(() => "") : "");
   const draftRead = tabRead.then(t => storage ? loadDraft(storage, tabKey(t.id), Date.now()).catch(() => "") : "");
   diag = new Diagnostics(storage);
-  const diagnosticsRead = diag.load();
+  const reports = storage ? storage.get([DIAG_KEY, BUTTON_KEY, CRASH_KEY, SUPPORT_DRAFT_KEY]).catch(() => none) : Promise.resolve(none);
   const checkApple = (): Promise<AppleStatus> => TARGET === "safari" ? appleStatus(nativeSend) : Promise.resolve({ available: false, reason: "not_safari" });
   let firstKeys: Promise<SavedKeys> | null = readKeys();
   const firstApple = checkApple();
@@ -462,21 +468,22 @@ async function main(): Promise<void> {
       .catch(() => undefined);
   }
   const keychain = createKeychain(nativeSend);
-  let settings = parseSettings(undefined);
   // Everything the panel needs before it can show anything, read at once
   // rather than one after another: each storage call is slow on a phone
   // that just started Safari (owner request 2026-10-18).
   // Permission to share with each AI provider (src/settings/consent.ts). Every
   // provider request goes through providerFetch, which refuses one without it.
-  const [loaded, consent, tab, early] = await Promise.all([
-    storage ? loadSettings(storage).catch(() => settings) : settings,
-    Consent.load(storage),
+  const [loaded, tab, early, report] = await Promise.all([
+    settingsRead,
     // Private Browsing works like a regular tab (owner request 2026-10-17); its
     // chats are deleted from history when the tab closes (src/panel/state.ts).
     tabRead,
     prefs,
+    reports,
   ]);
-  settings = loaded;
+  let settings = loaded;
+  const consent = Consent.fromSnapshot(storage, early);
+  await diag.load(report);
   /** Saved with each answer to title the chat in the chats menu (host only). */
   const pageSite = STANDALONE ? undefined : siteOf(tab.url);
   /** Which providers had a saved key last time (src/panel/warm.ts). */
@@ -532,15 +539,18 @@ async function main(): Promise<void> {
   for (const provider of ["anthropic", "openai"] as const) rememberModels(provider, initialModels(early, provider));
   {
     watchCrashes(window, storage, "panel");
-    void loadButtonFailures(storage).then((f) => (buttonFailures = f));
-    void loadCrashes(storage).then((c) => (crashes = c));
+    buttonFailures = parseButtonFailures(report[BUTTON_KEY]);
+    crashes = parseCrashes(report[CRASH_KEY]);
     browser.storage?.onChanged?.addListener((changes, area) => {
       if (area !== "local") return;
       if (CRASH_KEY in changes) crashes = parseCrashes(changes[CRASH_KEY]?.newValue);
       if (BUTTON_KEY in changes) buttonFailures = parseButtonFailures(changes[BUTTON_KEY]?.newValue);
     });
   }
-  [conv] = await Promise.all([convRead, diagnosticsRead]);
+  // Storage can outlive the first paint. A New chat or a history selection
+  // invalidates an in-flight restore before it can replace the new thread.
+  let threadVersion = 0;
+  let pendingThread: Promise<void> | undefined;
 
   let session: Session | null = null;
   /**
@@ -568,7 +578,7 @@ async function main(): Promise<void> {
       problem.value = text;
       send.disabled = text.trim() === "";
     };
-    void storage?.get(SUPPORT_DRAFT_KEY).then((r) => typeof r[SUPPORT_DRAFT_KEY] === "string" && !problem.value && showDraft(r[SUPPORT_DRAFT_KEY] as string)).catch(() => undefined);
+    if (typeof report[SUPPORT_DRAFT_KEY] === "string") showDraft(report[SUPPORT_DRAFT_KEY]);
     problem.addEventListener("input", () => {
       showDraft(problem.value);
       void storage?.set({ [SUPPORT_DRAFT_KEY]: problem.value }).catch(() => undefined);
@@ -618,59 +628,11 @@ async function main(): Promise<void> {
   }
 
   // ---------- Thread ----------
-  // Stay pinned to the newest message when the thread grows or shrinks (the
-  // composer grows as you type or when Scout mode adds its chip), unless
-  // the user has scrolled up to read. scrollToEnd pins it (a new question,
-  // a prompt to answer); followEnd only keeps an already pinned thread at
-  // the bottom, so an answer typing out never pulls the user back down
-  // while they read from its top (owner, 2026-10-18).
-  let atBottom = true;
-  let pinnedTop = -1;
-  // Where the thread last was, ours or the user's; a scroll event compares
-  // against it, so a user scroll in the same frame as ours still reads as up.
-  let lastTop = 0;
-  const scrollToEnd = (): void => {
-    atBottom = true;
-    jumpLatest.hidden = true;
-    thread.scrollTop = thread.scrollHeight;
-    pinnedTop = lastTop = thread.scrollTop;
-  };
   const jumpLatest = el<HTMLButtonElement>("jump-latest");
+  const { scrollToEnd, followEnd, observeScroll, followAnswer } = trackReading(thread, jumpLatest);
   jumpLatest.addEventListener("click", () => {
-    scrollToEnd();
     if (!TOUCH) question.focus({ preventScroll: true });
   });
-  const followEnd = (): void => {
-    if (atBottom) scrollToEnd();
-  };
-  thread.addEventListener("scroll", () => {
-    const top = thread.scrollTop;
-    const up = top < lastTop;
-    lastTop = top;
-    // Our own scroll, before the content grew under it, is not the user's.
-    if (Math.abs(top - pinnedTop) < 2) return;
-    const gap = thread.scrollHeight - top - thread.clientHeight;
-    // Any move up unpins, even a few pixels from the bottom (a scrollbar drag
-    // or the scroll after a touch), so typing never snaps the user back down;
-    // only scrolling down to the end pins again. A clamp from shrinking
-    // content leaves the gap at 0 and keeps the pin.
-    if (up && gap > 1) atBottom = false;
-    else if (!up && gap < 24) atBottom = true;
-    jumpLatest.hidden = gap < 24 || atBottom;
-  });
-  // Unpin as soon as the user starts scrolling up, before the next typed
-  // frame can scroll the thread back down under their finger or wheel.
-  thread.addEventListener("wheel", (e) => {
-    if (e.deltaY < 0) atBottom = false;
-  }, { passive: true });
-  let touchY = 0;
-  thread.addEventListener("touchstart", (e) => {
-    touchY = e.touches[0]?.clientY ?? 0;
-  }, { passive: true });
-  thread.addEventListener("touchmove", (e) => {
-    if ((e.touches[0]?.clientY ?? 0) > touchY + 4) atBottom = false;
-  }, { passive: true });
-  new ResizeObserver(followEnd).observe(thread);
 
   // ---------- Answer actions and sources (owner items 10 and 12) ----------
   // Under each finished answer: Copy, Share, Good / Bad answer, Branch, and
@@ -685,6 +647,15 @@ async function main(): Promise<void> {
     (ratingsLoad ??= storage ? loadRatings(storage).catch(() => ({})) : Promise.resolve({}));
 
   const ICON_PATHS = {
+    compare: ["M3 7h17l-4-4M21 17H4l4 4"],
+    similar: ["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM15 15l6 6M7 10h6M10 7v6"],
+    star: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"],
+    clock: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2"],
+    video: ["M3 5h18v14H3zM10 9l5 3-5 3Z"],
+    play: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM10 8.5l5.5 3.5-5.5 3.5Z"],
+    write: ["M4 20l1-5L17 3l4 4L9 19zM14 6l4 4M13 20h7"],
+    summary: ["M4 5h16M4 10h16M4 15h12M4 20h7"],
+    verify: ["M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5ZM8 12l3 3 5-6"],
     copy: ["M9 8h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z", "M16 8V4a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h3"],
     check: ["M5 12.5l4.5 4.5L19 7.5"],
     share: ["M12 15V3", "M7.5 7.5L12 3l4.5 4.5", "M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"],
@@ -981,7 +952,7 @@ async function main(): Promise<void> {
     if (!sourceCard.hidden) hideSourceCard();
   });
 
-  function addMessage(kind: "user" | "assistant" | "error", text: string, opts: { mode?: string; sources?: Source[] } = {}): HTMLElement {
+  function addMessage(kind: "user" | "assistant" | "error", text: string, opts: { mode?: string; sources?: Source[] } = {}, parent: HTMLElement | DocumentFragment = log): HTMLElement {
     const node = document.createElement("div");
     node.className = "msg " + kind;
     if (kind === "assistant") renderMarkdown(document, node, text, { sources: opts.sources ?? [] });
@@ -1005,9 +976,11 @@ async function main(): Promise<void> {
       copy.addEventListener("click", () => void copyDiagnostics(copy, status));
       node.appendChild(copy);
     }
-    log.appendChild(node);
-    updateEmpty();
-    scrollToEnd();
+    parent.appendChild(node);
+    if (parent === log) {
+      updateEmpty();
+      scrollToEnd();
+    }
     return node;
   }
 
@@ -1037,28 +1010,36 @@ async function main(): Promise<void> {
   }
 
   async function restoreConversation(): Promise<void> {
-    if (!storage || !conv) return;
-    const entries = await loadConversation(storage, settings.retention, Date.now(), conv).catch(() => []);
+    const id = await convRead;
+    if (!storage || !id || threadVersion) return;
+    conv = id;
+    const entries = await loadConversation(storage, settings.retention, Date.now(), id).catch(() => []);
+    if (threadVersion || conv !== id) return;
     showEntries(entries);
     if (entries.length) trace("conversation:restored " + entries.length);
-    // Again after layout and images settle, so the newest message is in view.
-    requestAnimationFrame(scrollToEnd);
-    window.addEventListener("load", scrollToEnd, { once: true });
+    // Let layout settle without pulling someone who has already scrolled back.
+    if (entries.length) requestAnimationFrame(followEnd);
   }
 
   /** Shows saved entries as the thread and sets the model's context from them. */
   function showEntries(entries: HistoryEntry[]): void {
     history.length = 0;
+    const batch = document.createDocumentFragment();
     for (const e of entries) {
       const mode = e.kind === "agent" ? "Scout mode" : e.kind === "coupons" ? "Find coupons" : undefined;
-      addMessage("user", starterLabel(e.question), mode ? { mode } : {});
+      addMessage("user", starterLabel(e.question), mode ? { mode } : {}, batch);
       const chat = !e.kind || e.kind === "chat";
-      const answer = addMessage("assistant", e.answer, chat ? { sources: e.sources ?? [] } : {});
+      const answer = addMessage("assistant", e.answer, chat ? { sources: e.sources ?? [] } : {}, batch);
       if (chat) {
         history.push({ role: "user", content: e.question }, { role: "assistant", content: e.answer });
         answer.appendChild(answerActions(answer, e));
       }
       turns.push(chat ? { bubble: answer, entry: e } : { entry: e });
+    }
+    if (entries.length) {
+      log.appendChild(batch);
+      updateEmpty();
+      scrollToEnd();
     }
     history.splice(0, Math.max(0, history.length - CONTEXT_TURNS * 2));
     const lastChat = [...entries].reverse().find((e) => !e.kind || e.kind === "chat");
@@ -1066,7 +1047,12 @@ async function main(): Promise<void> {
   }
 
   function clearThread(): void {
+    threadVersion++;
+    pendingThread = undefined;
     clearTabs();
+    for (const view of views.values()) {
+      if (view.typing !== null) cancelAnimationFrame(view.typing);
+    }
     store.clear();
     views.clear();
     jumpLatest.hidden = true;
@@ -1093,6 +1079,7 @@ async function main(): Promise<void> {
   let fallbackNotice: HTMLElement | null = null;
   const sessionReady = async (): Promise<void> => {
     if (!session && connecting) await connecting;
+    if (pendingThread) await pendingThread;
   };
 
   // record=false after Delete all data, so no new diagnostics land in the
@@ -1214,18 +1201,32 @@ async function main(): Promise<void> {
   // Unsent text comes back when the panel reopens on this tab (owner request
   // 2026-11-01; src/panel/draft.ts). Every change to the box, typed or set by
   // Scout (cleared on send, dictation), goes through autosize, which saves it.
-  const savedDraft = await draftRead;
-  const drafts = storage ? new DraftSaver((t) => saveDraft(storage, tabKey(tab.id), t, Date.now()), savedDraft) : null;
-  const autosize = (): void => {
+  const draftSaver = (initial: string) => storage ? new DraftSaver((t) => saveDraft(storage, tabKey(tab.id), t, Date.now()), initial) : null;
+  let drafts = draftSaver("");
+  let edited = false;
+  const sizeQuestion = (): void => {
     question.style.height = "auto";
     question.style.height = Math.min(question.scrollHeight, 140) + "px";
+  };
+  const autosize = (): void => {
+    edited = true;
+    sizeQuestion();
     drafts?.changed(question.value);
   };
   question.addEventListener("input", autosize);
-  if (savedDraft && !question.value) {
-    question.value = savedDraft;
-    autosize();
-  }
+  // Let people type while the per-tab read is pending. Their edits win.
+  const restoreDraft = async (): Promise<void> => {
+    const saved = await draftRead;
+    if (!saved || threadVersion) return;
+    if (edited || question.value) {
+      // The user may have typed and cleared the box during a slow read.
+      if (storage && !question.value) await saveDraft(storage, tabKey(tab.id), "", Date.now()).catch(() => undefined);
+      return;
+    }
+    drafts = draftSaver(saved);
+    question.value = saved;
+    sizeQuestion();
+  };
   // The panel closing (another tab, a tap on the page) saves what's typed at once.
   const flushDraft = (): void => void drafts?.flush(question.value);
   window.addEventListener("pagehide", flushDraft);
@@ -1485,7 +1486,7 @@ async function main(): Promise<void> {
   // ---------- Attached tabs (Part 2, spec 6): only tabs the user picks ----------
   // Picked by typing @, shown as chips above the field,
   // and sent with every question until removed. Nothing else is read.
-  const { clearTabs, loadTabs, closeMentions, mentionKey } = tabPicker({
+  const { clearTabs, closeMentions, mentionKey } = tabPicker({
     question,
     status,
     attached,
@@ -1568,10 +1569,9 @@ async function main(): Promise<void> {
     /** The pending animation frame of the reveal, if any. */
     typing: number | null;
     typedAt: number;
-    /** Once the opening reaches the top, follow only after an explicit jump. */
-    reading?: boolean;
     finishRate?: number;
     painted?: number;
+    render?: ReturnType<typeof markdownStream>;
     /** A Summarize starter, for the step wording. */
     summary?: boolean;
     /** The panel's own step (reading the page, then waiting); a step the server reports wins. */
@@ -1615,9 +1615,15 @@ async function main(): Promise<void> {
     // on every event is particularly expensive on iPhone.
     if (cut > 0 && cut === v.painted && cut < text.length) return;
     v.painted = cut;
+    if (v.bubble === log.lastElementChild) observeScroll();
     const visible = text.slice(0, cut);
-    if (visible) renderMarkdown(document, v.bubble, visible, { sources: allSources(v, m) });
-    else if (m.status === "error" || m.status === "complete") v.bubble.textContent = "";
+    if (visible) {
+      if (!v.render) {
+        v.bubble.setAttribute("aria-busy", "true");
+        v.render = markdownStream(document, v.bubble);
+      }
+      v.render(visible, { sources: allSources(v, m) });
+    } else if (m.status === "error" || m.status === "complete") v.bubble.textContent = "";
     // Plain-English steps until the first words (owner, 2026-11-08); after Apple's
     // model couldn't answer, "Looking deeper" shows the work goes on (owner, 2026-10-27).
     else {
@@ -1633,20 +1639,19 @@ async function main(): Promise<void> {
       const askKey = byApple ? () => void ask(v.question, { redoOf: { bubble: v.bubble, answer: text } }) : undefined;
       v.bubble.appendChild(answerActions(v.bubble, { question: v.question, answer: text, sources: allSources(v, m) }, askKey));
     }
+    // The provider can finish before the last reveal frame. Only release
+    // after both, so reopening never replays a partial answer or its controls.
+    if (v.closed && cut >= text.length) {
+      v.bubble.removeAttribute("aria-busy");
+      v.render = undefined;
+      views.delete(id);
+      store.release(id);
+    }
     // Follow the first screen, then leave the opening lines where the reader
     // can see them. Don't let an older reveal move a newer conversation.
     if (v.bubble !== log.lastElementChild) return;
-    if (atBottom && !v.reading && visible) {
-      const room = Math.max(0, v.bubble.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12);
-      if (thread.scrollHeight - thread.clientHeight - thread.scrollTop > room + 1) {
-        v.reading = true;
-        atBottom = false;
-        thread.scrollTop += room;
-        pinnedTop = lastTop = thread.scrollTop;
-      }
-    }
-    if (atBottom) followEnd();
-    else jumpLatest.hidden = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24;
+    if (visible) followAnswer(v.bubble);
+    else followEnd();
   }
 
   /** One frame of the steady reveal of a streamed answer. */
@@ -2178,7 +2183,9 @@ async function main(): Promise<void> {
   /** A reopened panel picks up answers still running in this conversation. */
   async function resumeActive(): Promise<void> {
     if (!conv || !port) return;
+    const version = threadVersion;
     const got = await request<{ messages: Array<{ message_id: string; question: string; last_seq: number }> }>(toWorker, "chat.active", { conv }, { timeoutMs: 3_000 }).catch(() => null);
+    if (version !== threadVersion) return;
     for (const a of got?.messages ?? []) {
       if (views.has(a.message_id) || activeChat) continue;
       addMessage("user", starterLabel(a.question));
@@ -3371,21 +3378,21 @@ async function main(): Promise<void> {
       return t;
     };
     // One local fallback per site. Never fetch a guessed favicon on panel open.
-    const icon = letterTile();
-    el("page-site").querySelector("svg")?.replaceWith(icon);
+    const tile = letterTile();
+    el("page-site").querySelector("svg")?.replaceWith(tile);
     if (iconUrl) {
       const img = document.createElement("img");
       img.className = "site-icon";
       img.alt = "";
       img.referrerPolicy = "no-referrer";
-      img.addEventListener("load", () => icon.replaceWith(img), { once: true });
+      img.addEventListener("load", () => tile.replaceWith(img), { once: true });
       img.src = iconUrl;
     }
     for (const s of shop.items) {
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = s.short ?? s.label;
+      b.append(icon(s.icon), s.short ?? s.label);
       b.title = s.label;
       if (s.short) b.setAttribute("aria-label", s.label.toLowerCase().includes(s.short.toLowerCase()) ? s.label : s.short + " — " + s.label);
       b.addEventListener("click", () => void ask(s.prompt));
@@ -3434,8 +3441,9 @@ async function main(): Promise<void> {
     if (couponRun) sendCouponAway(conv, couponRun.ask ? "ask" : "running");
     clearThread();
     if (storage) {
-      void startNewConversation(storage, tab.id, Date.now(), tab.incognito)
-        .then((next) => (conv = next))
+      const version = threadVersion;
+      pendingThread = startNewConversation(storage, tab.id, Date.now(), tab.incognito)
+        .then((next) => { if (version === threadVersion) conv = next; })
         .catch(() => undefined);
     }
     status.textContent = session ? "New chat." : status.textContent;
@@ -3993,21 +4001,23 @@ async function main(): Promise<void> {
     connecting = connect().finally(() => (connecting = null));
     updateEmpty();
     if (__SCOUT_DEBUG__) trace("open:shown " + Math.round(performance.now()) + " ms (from saved key hint)");
-    await Promise.all([connecting, restoreConversation()]);
-    // The key has gone since: back to the no-key screen, without the old chat.
-    if (!session) clearThread();
   } else {
     await connect();
   }
-  if (session) {
-    if (!likely) await restoreConversation();
-    await resumeActive();
-    await resumeTask();
-    await resumeCoupons();
-    await loadTabs();
-    // On touch devices focusing the field on open raises the keyboard over the
-    // small popup; let the user tap into it instead.
-    if (!matchMedia("(pointer: coarse)").matches) question.focus();
+  if (session || connecting) {
+    if (!TOUCH && document.activeElement === document.body && !chatView.hidden) question.focus({ preventScroll: true });
+    const restoring = Promise.all([restoreDraft(), restoreConversation()]).then(() => undefined);
+    pendingThread = restoring;
+    await Promise.all([connecting, restoring]);
+    if (pendingThread === restoring) pendingThread = undefined;
+    if (!session) clearThread();
+    else {
+      await resumeActive();
+      await resumeTask();
+      await resumeCoupons();
+    }
+  } else {
+    await restoreDraft();
   }
   updateEmpty();
 }

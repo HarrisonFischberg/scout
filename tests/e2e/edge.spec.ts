@@ -385,7 +385,13 @@ test.describe("iPhone", () => {
   test("dragging after a scroll drops the tab where the finger lets go", async ({ page }) => {
     await openPhonePage(page);
     await tallPage(page);
-    await page.evaluate(() => window.scrollTo(0, 1200));
+    // Wait for the scroll to reach the compositor before sending native pointer
+    // coordinates. elementFromPoint alone can see the next layout a frame early.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      window.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), { once: true });
+      window.scrollTo(0, 1200);
+    }));
+    expect(await page.evaluate(() => scrollY)).toBe(1200);
     const vp = page.viewportSize() ?? { width: 390, height: 664 };
     const from = await tabPoint(page);
     await expect.poll(() => tabThere(page, from)).toBe(true);

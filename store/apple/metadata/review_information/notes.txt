@@ -7,9 +7,10 @@ To try it:
 3. Tap Summarize. Scout first asks permission to share with Anthropic; nothing is sent before Allow (guideline 5.1.2(i)).
 4. Scout mode: on a page with a form, ask Scout to fill it out. A glowing border and a Stop button show while Scout works; it asks before buying, signing in or sending anything.
 5. Find coupons: on a store's cart or checkout page, tap + and Find coupons. Scout searches for codes posted online, adds some common codes clearly labeled as guesses, tries them in the store's own coupon box, and keeps the best. It never places an order.
+6. Workflows: tap + and Workflows. Pick a template or type steps, then Run workflow. A workflow is a saved list of Scout mode steps, kept on the device, with the same Stop button and the same checks before buying, signing in or sending. Schedule recurring runs is optional and has its own approval: the user picks the page and the times (hourly, daily, weekdays or weekly). A scheduled run only happens while Safari is open, on a site the user already gave Scout access to, never in a private tab, and Turn off schedule cancels it. The extension uses the alarms permission only for this timer.
 
 No account, no Scout server, no analytics, no ads. Requests go from the device straight to the provider the user picked, with the user's own key; the user pays that provider. The key is not a purchase and unlocks no Scout feature; Scout is free, with no in-app purchases (3.1.1).
 
-Site access: Safari asks the user for access to websites; Scout reads a page only when the user asks about it or starts a task there (4.4.2).
+Site access: Safari asks the user for access to websites; Scout reads a page only when the user asks about it, starts a task there, or scheduled a workflow for that page (4.4.2).
 
 Scout is made by Rare Creatures LLC and is not affiliated with Anthropic or OpenAI.

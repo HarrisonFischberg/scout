@@ -84,6 +84,31 @@ test("the layer lets clicks through to the page everywhere except the control pi
   await expect(host(page)).not.toBeAttached();
 });
 
+test("Stop is clickable on the first frame, releases the page on hide and works on immediate reopen", async ({ page }) => {
+  await load(page);
+  // Keep all three observations in one frame. The fade-in starts on the
+  // next paint, but it must never delay Stop or swallow a click after hide.
+  const observations = await page.evaluate(() => {
+    const handle = (window as unknown as { __safariScoutOverlay: Handler }).__safariScoutOverlay;
+    function hit() {
+      const host = document.querySelector("[data-scout-overlay]");
+      return [".pill", "button.stop"].map((selector) => {
+        const target = host?.shadowRoot?.querySelector(selector);
+        if (!host || !target) return false;
+        const box = target.getBoundingClientRect();
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === host;
+      });
+    }
+    handle({ type: "overlay:show", taskId: "one", state: "running" });
+    const started = hit();
+    handle({ type: "overlay:hide" });
+    const stopped = hit();
+    handle({ type: "overlay:show", taskId: "two", state: "running" });
+    return [started, stopped, hit()];
+  });
+  expect(observations).toEqual([[true, true], [false, false], [true, true]]);
+});
+
 test("the click marker appears at the target before the click lands, and the border fades in", async ({ page }) => {
   await load(page, "/shop.html");
   await overlay(page, { type: "overlay:show", taskId: "t1", state: "running" });

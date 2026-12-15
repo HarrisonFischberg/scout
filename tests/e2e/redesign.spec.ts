@@ -558,6 +558,20 @@ test("Open in new tab: the header button opens Scout as its own page, which hide
 
 test.describe("touch device", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 393, height: 760 } });
+  test("a long draft keeps Send above a short keyboard and page actions return on blur", async ({ page }) => {
+    await openPopup(page, { keys: { anthropic: GOOD_KEY }, pageData: { ...PAGE, url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" } });
+    const field = page.locator("#question");
+    await field.fill("A longer draft with several lines. ".repeat(18));
+    for (const height of [375, 340, 265, 375]) {
+      await page.setViewportSize({ width: 393, height });
+      await expect(page.locator("#send")).toBeInViewport({ ratio: 1 });
+      await expect(field).toBeInViewport({ ratio: 1 });
+    }
+    await field.blur();
+    await expect(page.locator("#page-actions button:visible")).toHaveCount(4);
+    await expect(field).toHaveValue("A longer draft with several lines. ".repeat(18));
+  });
+
   test("Open in new tab is Mac only: no button on iPhone", async ({ page }) => {
     await openPopup(page, { keys: { anthropic: GOOD_KEY } });
     await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
@@ -574,6 +588,10 @@ test.describe("touch device", () => {
     const before = await fromBottom();
     for (const height of [420, 700, 520]) {
       await page.setViewportSize({ width: 393, height });
+      // WebKit can report the new innerHeight before it has composited the
+      // fixed layer. Check the first painted layout, including the exact inset.
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await page.evaluate(() => innerHeight)).toBe(height);
       expect(await fromBottom()).toBe(before);
     }
     // Typing: back in the page flow, where the keyboard fit sizes the panel.

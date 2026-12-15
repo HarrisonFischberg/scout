@@ -21,6 +21,14 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertNil(try store.get(account: account))
     }
 
+    func testPresenceCheckFollowsWritesAndRemoval() throws {
+        XCTAssertFalse(try store.contains(account: account))
+        try store.set("sk-test-synthetic-presence", account: account)
+        XCTAssertTrue(try store.contains(account: account))
+        try store.delete(account: account)
+        XCTAssertFalse(try store.contains(account: account))
+    }
+
     func testDeleteMissingIsOk() throws {
         XCTAssertNoThrow(try store.delete(account: account))
     }

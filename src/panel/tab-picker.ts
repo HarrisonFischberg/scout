@@ -22,8 +22,6 @@ export interface TabPickerDeps {
 
 export interface TabPicker {
   clearTabs: () => void;
-  /** Reads the open tabs again and drops attached ones that are gone. */
-  loadTabs: () => Promise<void>;
   closeMentions: () => void;
   /** Arrow keys, Enter, Tab and Escape while suggestions show. True when handled. */
   mentionKey: (e: KeyboardEvent) => boolean;
@@ -31,7 +29,9 @@ export interface TabPicker {
 
 export function tabPicker(d: TabPickerDeps): TabPicker {
   const { question, status, attached } = d;
-  let others: TabInfo[] = [];
+  let others: TabInfo[] | null = null;
+  let loading: Promise<void> | undefined;
+  let requested = false;
   const attachedBox = document.getElementById("attached")!;
   const mentionList = document.getElementById("mention-list") as HTMLUListElement;
 
@@ -70,15 +70,11 @@ export function tabPicker(d: TabPickerDeps): TabPicker {
     renderAttached();
   }
 
-  async function loadTabs(): Promise<void> {
-    others = (await d.listTabs()).filter((t) => !t.active);
-    for (const id of [...attached.keys()]) if (!others.some((t) => t.id === id)) attached.delete(id);
-    renderAttached();
-  }
-
   // Typing @ suggests tabs; choosing one attaches it and removes the @word.
   let mention: { start: number; items: TabInfo[]; index: number } | null = null;
   function closeMentions(): void {
+    requested = false;
+    if (!mention) return;
     mention = null;
     mentionList.hidden = true;
     mentionList.replaceChildren();
@@ -91,8 +87,19 @@ export function tabPicker(d: TabPickerDeps): TabPicker {
   }
   function updateMentions(): void {
     const at = d.enabled() ? mentionAt(question.value, question.selectionStart ?? question.value.length) : null;
-    const items = at ? suggestTabs(at.query, others, new Set(attached.keys())) : [];
-    if (!at || !items.length) return closeMentions();
+    if (!at) return closeMentions();
+    if (!others) {
+      // Never enumerate tabs just to open Scout. Re-read the current query
+      // when the async response arrives, and respect blur or a cleared draft.
+      requested = true;
+      loading ??= d.listTabs().then((tabs) => {
+        others = tabs.filter((t) => !t.active);
+        if (requested && document.activeElement === question) updateMentions();
+      }).finally(() => { loading = undefined; });
+      return;
+    }
+    const items = suggestTabs(at.query, others, new Set(attached.keys()));
+    if (!items.length) return closeMentions();
     mention = { start: at.start, items, index: 0 };
     mentionList.replaceChildren(
       ...items.map((t, i) => {
@@ -131,6 +138,11 @@ export function tabPicker(d: TabPickerDeps): TabPicker {
   }
   /** Arrow keys, Enter, Tab and Escape while suggestions show. True when handled. */
   function mentionKey(e: KeyboardEvent): boolean {
+    if (!mention && requested && e.key === "Escape") {
+      e.preventDefault();
+      closeMentions();
+      return true;
+    }
     if (!mention) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -156,8 +168,9 @@ export function tabPicker(d: TabPickerDeps): TabPicker {
   comparePicker(d, renderAttached);
   function clearTabs(): void {
     closeMentions();
+    others = null;
     attached.clear();
     renderAttached();
   }
-  return { clearTabs, loadTabs, closeMentions, mentionKey };
+  return { clearTabs, closeMentions, mentionKey };
 }

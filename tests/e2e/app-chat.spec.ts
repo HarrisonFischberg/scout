@@ -143,6 +143,31 @@ test.describe("Scout app chat", () => {
     await expect(page.getByRole("dialog", { name: "Share with Anthropic?" })).toBeHidden();
   });
 
+  test("a long buffered reply leaves its opening in view until Jump to latest", async ({ page }) => {
+    await openApp(page, { key: KEY });
+    const text = Array.from({ length: 60 }, (_, i) => "Paragraph " + (i + 1) + " of this longer answer.").join("\n\n");
+    await page.route("https://api.anthropic.com/v1/messages**", (r) => r.fulfill({
+      status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "text/event-stream",
+      body: sse([
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_stop" },
+      ]),
+    }));
+    await page.getByLabel("Message").fill("Explain this for me.");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Agree and send" }).click();
+    await expect(page.locator(".answer-actions")).toBeAttached();
+    const paragraphs = page.locator(".assistant p");
+    await expect(paragraphs.first()).toBeInViewport();
+    await expect(paragraphs.last()).not.toBeInViewport();
+    const latest = page.getByRole("button", { name: "Jump to latest" });
+    await latest.tap();
+    await expect(latest).toBeHidden();
+    await expect(paragraphs.last()).toBeInViewport();
+  });
+
   // Interaction pass 2026-11-11: delete with Undo instead of a confirm, and one send per question.
   test("a deleted chat can be undone, Delete all chats too, and a double tap sends once", async ({ page }) => {
     const { bodies } = await openApp(page, { key: KEY });

@@ -152,6 +152,10 @@ const STYLE_TEXT = `
 .pill button.stop::before { content: ""; width: 11px; height: 11px; border-radius: 2px; background: #8fe3ff; box-shadow: 0 0 6px rgb(51 204 240 / 80%); }
 .pill button.stop:hover { background: rgb(51 204 240 / 34%); }
 .pill button.stop:focus-visible { outline: 2px solid #8fe3ff; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .pill { bottom: max(12px, env(safe-area-inset-bottom)); padding: 3px 3px 3px 12px; }
+  .pill button.stop { width: 44px; height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .glow { animation: none; }
   .orb { animation: none; opacity: calc(var(--peak) * 0.7); transform: translate(-50%, -50%); }
@@ -262,7 +266,7 @@ if (!g[FLAG]) {
     stopBtn.title = "Stop";
     // The toast keeps one control, Stop (the panel has Stop too; no Take control, owner 2026-10-20).
     stopBtn.addEventListener("click", (e) => {
-      if (!e.isTrusted) return;
+      if (!e.isTrusted || !shown) return;
       send("stop");
       hide();
     });
@@ -305,6 +309,10 @@ if (!g[FLAG]) {
   // A new pattern for every run (owner, 2026-10-24).
   const scatter = (): void => {
     if (!field) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      field.replaceChildren();
+      return;
+    }
     const { orbs, sparkles } = glowField(Math.random, onPhone());
     const dots: HTMLElement[] = [];
     for (const o of orbs) {
@@ -353,6 +361,7 @@ if (!g[FLAG]) {
     mount();
     if (fresh) scatter();
     setState(next, panelOpen);
+    layer!.inert = false;
     layer!.classList.toggle("hidden-tab", document.hidden);
     shown = true;
     // Next frame, so the fade-in transition runs from opacity 0.
@@ -364,6 +373,9 @@ if (!g[FLAG]) {
     held = null;
     if (!layer || !host) return;
     shown = false;
+    // Stop and the entire pill release clicks and keyboard focus immediately.
+    // The visual fade starts on a separate frame and must not gate interaction.
+    layer.inert = true;
     const fading = layer;
     layer.classList.remove("on");
     cancelRemoval?.();
@@ -379,6 +391,10 @@ if (!g[FLAG]) {
       }
       host?.remove();
     };
+    if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches || (fading.classList.contains("panel-closed") && state === "waiting")) {
+      remove();
+      return;
+    }
     fading.addEventListener("transitionend", remove, { once: true });
     const timer = setTimeout(remove, FADE_OUT_MS);
     cancelRemoval = () => {

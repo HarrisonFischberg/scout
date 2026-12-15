@@ -65,7 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const SETTINGS_KEY = "settings";
+export const SETTINGS_KEY = "settings";
 export const HISTORY_KEY = "history";
 const MAX_ENTRIES = 200;
 
@@ -102,8 +102,8 @@ export function parseSettings(raw: unknown): Settings {
 export const MODEL_MIGRATION_KEY = "modelMigration";
 const MODEL_MIGRATION = "haiku-5-5-high";
 
-export async function loadSettings(storage: StorageArea): Promise<Settings> {
-  const got = await storage.get([SETTINGS_KEY, MODEL_MIGRATION_KEY]);
+export async function loadSettings(storage: StorageArea, snapshot?: Record<string, unknown>): Promise<Settings> {
+  const got = snapshot ?? await storage.get([SETTINGS_KEY, MODEL_MIGRATION_KEY]);
   const settings = parseSettings(got[SETTINGS_KEY]);
   if (got[MODEL_MIGRATION_KEY] === MODEL_MIGRATION) return settings;
   const migrated: Settings =

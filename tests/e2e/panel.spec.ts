@@ -22,7 +22,7 @@ function sse(text: string): string {
 
 // The tab the popup opens on and whether it is private come from
 // sessionStorage, so a test can "switch tabs" and reload (reopen the panel).
-async function openPanel(page: Page, tab: { id: number; incognito?: boolean }): Promise<void> {
+async function openPanel(page: Page, tab: { id: number; incognito?: boolean; holdDraft?: boolean }): Promise<void> {
   await page.addInitScript(
     ({ key, pageData, firstTab }) => {
       const g = globalThis as unknown as Record<string, unknown>;
@@ -57,6 +57,10 @@ async function openPanel(page: Page, tab: { id: number; incognito?: boolean }): 
           local: {
             get: async (k: string | string[]) => {
               const list = Array.isArray(k) ? k : [k];
+              if (firstTab.holdDraft && list.includes("draft:" + tab.id)) {
+                await new Promise<void>((resolve) => window.addEventListener("release-draft", () => resolve(), { once: true }));
+                return { ["draft:" + tab.id]: { at: Date.now(), text: "Earlier draft" } };
+              }
               return JSON.parse(JSON.stringify(Object.fromEntries(list.filter((x) => x in fake.data).map((x) => [x, fake.data[x]]))));
             },
             set: async (items: Record<string, unknown>) => {
@@ -498,4 +502,14 @@ test("Apple's model can be turned off from the Models sheet, and stays off", asy
   await expect(page.getByRole("button", { name: /^Apple \+ / })).toHaveCount(0);
   await page.getByRole("button", { name: /change model or effort/ }).click();
   await expect(page.getByRole("checkbox", { name: "Apple's model first" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("the panel accepts typing before draft storage returns and preserves the new text", async ({ page }) => {
+  await openPanel(page, { id: 22, holdDraft: true });
+  const field = page.getByLabel("Ask about this page");
+  await expect(field).toBeVisible({ timeout: 3000 });
+  await field.fill("My newer draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-draft")));
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake") ?? "{}").data?.["draft:22"]?.text)).toBe("My newer draft");
+  await expect(field).toHaveValue("My newer draft");
 });
