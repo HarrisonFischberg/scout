@@ -4,6 +4,7 @@ Scout AI Browser Assistant puts a friendly AI helper in Safari. Open Scout from 
 • Ask questions about what you're reading
 • Compare information across your open tabs (Mac)
 • Let Scout mode click, type and fill out forms for you, with a Stop button always on screen and a check with you before anything like buying, signing in or sending
+• Save workflows: describe a task you repeat and Scout drafts the steps for you to review, edit and run again, or start from a template. You can schedule a workflow to run hourly, daily, on weekdays or weekly while Safari is open
 • Find coupon codes at checkout: Scout looks for codes posted online, adds a few common codes marked as guesses, tries them in the store's own coupon box, and keeps the one that saves the most
 • Talk instead of type with the microphone button (Mac)
 
