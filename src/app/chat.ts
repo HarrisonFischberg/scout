@@ -3,7 +3,8 @@
 // (apple/App/ChatView.swift), reusing the panel's provider, answer rendering
 // and sources. The key comes from the Keychain the Safari extension uses, over
 // the app's native bridge; it is read for each answer and never stored here.
-import { renderMarkdown } from "../chat/markdown";
+import { trackReading } from "../chat/reading";
+import { markdownStream, renderMarkdown } from "../chat/markdown";
 import { cachedLook, cacheLook, LOOKS, lookById, pageCache, parseLook, readSharedLook, writeSharedLook, type LookId } from "../panel/look";
 import { answerText, displayHost, linkHref, siteIcon, siteName, type Source } from "../chat/sources";
 import { formatCostLine } from "../cost";
@@ -131,9 +132,7 @@ const scroller = $<HTMLElement>("scroller");
 const question = $<HTMLTextAreaElement>("question");
 const sendBtn = $<HTMLButtonElement>("send");
 
-function scrollToEnd(): void {
-  scroller.scrollTop = scroller.scrollHeight;
-}
+const { scrollToEnd, observeScroll, followAnswer } = trackReading(scroller, $<HTMLButtonElement>("jump-latest"));
 
 function svgIcon(path: string): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -381,6 +380,7 @@ async function sendQuestion(text: string): Promise<void> {
 
   const live = document.createElement("div");
   live.className = "msg assistant";
+  live.setAttribute("aria-busy", "true");
   const body = document.createElement("div");
   body.className = "body";
   const dots = document.createElement("div");
@@ -395,7 +395,9 @@ async function sendQuestion(text: string): Promise<void> {
   updateEmpty();
   scrollToEnd();
 
+  const render = markdownStream(document, body);
   let frame = 0;
+  let latest = "";
   const result = await ask({
     ...(key ? { claude: { client: createAnthropic({ apiKey: key, fetch: (u, i) => fetch(u, i) }), model: state.settings.model, ...(effortFor(state.settings.model) ? { effort: effortFor(state.settings.model)! } : {}) } } : {}),
     ...(useApple ? { apple: createApple(send) } : {}),
@@ -405,11 +407,14 @@ async function sendQuestion(text: string): Promise<void> {
     ...(images.length ? { images } : {}),
     signal: controller.signal,
     onText: (t) => {
-      cancelAnimationFrame(frame);
+      latest = t;
+      if (frame) return;
       frame = requestAnimationFrame(() => {
-        const nearEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-        renderMarkdown(document, body, t, {});
-        if (nearEnd) scrollToEnd();
+        frame = 0;
+        if (!live.isConnected) return;
+        observeScroll();
+        render(latest);
+        followAnswer(live);
       });
     },
   });
@@ -423,11 +428,20 @@ async function sendQuestion(text: string): Promise<void> {
   chat.turns.push(turn);
   chat.at = Date.now();
   if (!deleted.has(chat.id)) upsertChat(storage, chat);
-  if (result.error) haptic("error");
-  const cost = result.usage && result.model !== "apple" ? formatCostLine(result.model, result.usage) : undefined;
-  live.replaceWith(assistantBubble(turn, cost));
+  if (!live.isConnected) return;
+  observeScroll();
+  if (result.error) {
+    haptic("error");
+    live.classList.add("error");
+    body.textContent = turn.text;
+  } else {
+    render(turn.text, { sources: turn.sources ?? [] });
+    const cost = result.usage && result.model !== "apple" ? formatCostLine(result.model, result.usage) : undefined;
+    if (turn.text.trim()) live.appendChild(answerFoot(turn, cost));
+  }
+  live.removeAttribute("aria-busy");
   updateEmpty();
-  scrollToEnd();
+  followAnswer(live);
 }
 
 /** Four fresh starter questions, different from the last set shown. */
@@ -579,13 +593,16 @@ async function saveKey(input: HTMLInputElement, note: HTMLElement): Promise<bool
   note.textContent = "Key saved in your Keychain.";
   haptic("success");
   state.hasKey = true;
-  updateEmpty();
-  void refreshSettings();
+  showSettings();
   return true;
 }
 
 async function refreshSettings(): Promise<void> {
   state.hasKey = !!(await getKey());
+  showSettings();
+}
+
+function showSettings(): void {
   $("key-status").textContent = state.hasKey
     ? "Your key is saved in your Keychain, shared with Scout in Safari."
     : "No key saved. Add one to chat with Claude.";
@@ -758,7 +775,7 @@ async function start(): Promise<void> {
   state.chat = null;
   renderStarters();
   renderThread();
-  void refreshSettings();
+  showSettings();
 }
 
 void start();

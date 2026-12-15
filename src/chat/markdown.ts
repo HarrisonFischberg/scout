@@ -138,6 +138,15 @@ const headingOnlyItem = (list: { items: ListItem[] }): boolean => {
 };
 
 export function parseMarkdown(src: string): Block[] {
+  return parseBlocks(src);
+}
+
+// A complete blank line ends a paragraph, but not necessarily a list,
+// a code fence or a display equation. Only checkpoint at a known boundary.
+interface Boundary { lines: number; blocks: number; offset: number }
+
+function parseBlocks(src: string, boundary?: Boundary): Block[] {
+  let openMath = false;
   const blocks: Block[] = [];
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   let para: string[] = [];
@@ -200,6 +209,8 @@ export function parseMarkdown(src: string): Block[] {
           i = j;
           continue;
         }
+        // A later delimiter can turn earlier paragraphs into a single equation.
+        openMath = true;
       }
     }
     // Table: a row with pipes followed by a |---|---| rule.
@@ -264,7 +275,12 @@ export function parseMarkdown(src: string): Block[] {
         flushQuote();
         continue;
       }
+      const canCommit = !list && !openMath && i < lines.length - 1 && lines[i - 1]?.trim();
       flushAll();
+      if (boundary && canCommit) {
+        boundary.lines = i + 1;
+        boundary.blocks = blocks.length;
+      }
     } else if (list && (/^\s{2,}\S/.test(line) || headingOnlyItem(list))) {
       // Continuation line of the last list item.
       const items = (list as { items: ListItem[] }).items;
@@ -281,6 +297,9 @@ export function parseMarkdown(src: string): Block[] {
     }
   }
   flushAll();
+  if (boundary) {
+    for (let i = 0; i < boundary.lines; i++) boundary.offset += (lines[i]?.length ?? 0) + 1;
+  }
   return blocks;
 }
 
@@ -389,7 +408,38 @@ function mountList(doc: Document, ordered: boolean, items: ListItem[], opts: Ren
 
 export function renderMarkdown(doc: Document, target: HTMLElement, src: string, opts: RenderOptions = {}): void {
   target.replaceChildren();
-  for (const b of parseMarkdown(src)) {
+  mountBlocks(doc, target, parseMarkdown(src), opts);
+}
+
+/** Keep finished blocks in place during a stream. An explicit replacement
+ * or a change of sources can affect earlier citations, so redraw in full. */
+export function markdownStream(doc: Document, target: HTMLElement) {
+  let prefix = "";
+  let count = 0;
+  let context = "";
+  return (text: string, opts: RenderOptions = {}): void => {
+    const src = text.replace(/\r\n?/g, "\n");
+    const key = JSON.stringify([opts.video, opts.sources ?? []]);
+    if (!count || key !== context || !src.startsWith(prefix) || target.childElementCount < count) {
+      target.replaceChildren();
+      count = 0;
+      prefix = "";
+      context = key;
+    } else {
+      while (target.childElementCount > count) target.lastElementChild!.remove();
+    }
+    const boundary = { lines: 0, blocks: 0, offset: 0 };
+    const blocks = parseBlocks(src.slice(prefix.length), boundary);
+    if (boundary.offset) {
+      prefix = src.slice(0, prefix.length + boundary.offset);
+      count += boundary.blocks;
+    }
+    mountBlocks(doc, target, blocks, opts);
+  };
+}
+
+function mountBlocks(doc: Document, target: HTMLElement, blocks: Block[], opts: RenderOptions): void {
+  for (const b of blocks) {
     if (b.type === "paragraph") {
       const el = doc.createElement("p");
       mountBlock(doc, el, b.children, opts);

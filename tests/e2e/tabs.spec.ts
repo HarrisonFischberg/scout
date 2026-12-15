@@ -43,7 +43,13 @@ async function openPopup(page: Page, opts: { backgroundReadFails?: boolean } = {
         // Sharing with the provider already allowed (consent.spec.ts covers asking).
         storage: { local: { get: async (k: string | string[]) => (([] as string[]).concat(k).includes("aiConsent") ? { aiConsent: { anthropic: { at: 1, version: 3 }, openai: { at: 1, version: 3 } } } : {}), set: async () => undefined, clear: async () => undefined } },
         tabs: {
-          query: async (info: { active?: boolean }) => (info.active ? tabs.filter((t) => t.active) : tabs),
+          query: async (info: { active?: boolean }) => {
+            if (!info.active) {
+              const state = globalThis as unknown as { __lists?: number };
+              state.__lists = (state.__lists ?? 0) + 1;
+            }
+            return info.active ? tabs.filter((t) => t.active) : tabs;
+          },
         },
         permissions: { request: async () => true },
         scripting: {
@@ -202,4 +208,16 @@ test("a selected tab that navigated must be selected again", async ({ page }) =>
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("log")).toContainText("Comparison paused");
   expect(bodies).toHaveLength(0);
+});
+
+test("opening Scout and ordinary typing do not enumerate unrelated tabs", async ({ page }) => {
+  await openPopup(page);
+  const lists = () => page.evaluate(() => (globalThis as unknown as { __lists?: number }).__lists ?? 0);
+  const input = page.getByLabel("Ask about this page");
+  await input.fill("How much is this?");
+  expect(await lists()).toBe(0);
+  await input.fill("@rev");
+  await expect(page.getByRole("option", { name: /Reviews of Widget/ })).toBeVisible();
+  await input.fill("@review");
+  expect(await lists()).toBe(1);
 });

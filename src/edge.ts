@@ -45,7 +45,7 @@ const GLYPH =
   '<polygon class="lens" points="21,16 32.5,16 34.5,23 21,23"/><circle class="lens" cx="18" cy="44" r="2.5"/>' +
   '<circle class="lens" cx="46" cy="44" r="2.5"/></svg>';
 
-// Dark glass in both themes, like Safari's own controls: it stands out on
+// A solid surface avoids re-blurring the live page on every scroll. It stands out on
 // light pages, and the light border keeps it visible on dark ones. A
 // TAB_SIZE pill in a target 4 px larger each way. --k scales it back to that
 // size on pages Safari zooms out (tabScale).
@@ -62,8 +62,7 @@ const CSS = `
 .pill {
   box-sizing: border-box; display: flex; align-items: center; justify-content: center; width: ${W}px; height: ${H}px;
   border-radius: ${H / 2}px 0 0 ${H / 2}px; border: 1px solid rgb(255 255 255 / 22%); border-right: 0;
-  background: rgb(44 44 46 / 94%); color: #f2f2f7; box-shadow: 0 2px 14px rgb(0 0 0 / 30%);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  background: linear-gradient(#34373e, #25272c); color: #f2f2f7; box-shadow: 0 2px 9px rgb(0 0 0 / 24%);
 }
 .tab[data-side="left"] .pill { border-radius: 0 ${H / 2}px ${H / 2}px 0; border-right: 1px solid rgb(255 255 255 / 22%); border-left: 0; }
 .pill svg { width: ${G}px; height: ${G}px; flex: none; }
@@ -150,20 +149,33 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
   placeTab();
 
   // ---------- Same size on screen when Safari zooms the page out ----------
+  const initialView = viewportInfo();
+  let scale = tabScale(initialView);
+  tab.style.setProperty("--k", String(scale));
+  let scaleFrame = 0;
   const rescale = (): void => {
-    tab.style.setProperty("--k", String(tabScale(viewportInfo())));
+    // Safari often fires both resize events for a single keyboard or zoom frame.
+    if (scaleFrame) return;
+    scaleFrame = requestAnimationFrame(() => {
+      scaleFrame = 0;
+      const next = tabScale(viewportInfo());
+      if (next === scale) return;
+      scale = next;
+      tab.style.setProperty("--k", String(scale));
+    });
   };
-  rescale();
   window.visualViewport?.addEventListener("resize", rescale);
   window.addEventListener("resize", rescale);
 
   let pointer: { x: number; y: number; id: number } | null = null;
   let dragging = false;
+  let dragFrame = 0;
   let suppressClick = false;
 
   // ---------- Move: drag, or arrow keys when focused ----------
   tab.addEventListener("pointerdown", (e) => {
-    if (!e.isTrusted || e.button !== 0) return;
+    if (!e.isTrusted || e.button !== 0 || !e.isPrimary || pointer) return;
+    suppressClick = false;
     pointer = { x: e.clientX, y: e.clientY, id: e.pointerId };
     dragging = false;
     // A finger on the tab is the earliest sign Scout is wanted: wake the
@@ -172,24 +184,38 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
     try {
       tab.setPointerCapture(e.pointerId);
     } catch {
-      // Not capturable (pointer already gone): the drag simply ends early.
+      // The next press must work even if WebKit already cancelled this pointer.
+      pointer = null;
     }
   });
   tab.addEventListener("pointermove", (e) => {
     if (!pointer || e.pointerId !== pointer.id) return;
     if (!dragging && !isDrag(e.clientX - pointer.x, e.clientY - pointer.y)) return;
-    dragging = true;
-    tab.classList.add("dragging");
-    tab.style.left = e.clientX + "px";
-    tab.style.top = e.clientY + "px";
+    if (!dragging) {
+      dragging = true;
+      tab.classList.add("dragging");
+      tab.style.top = "0";
+    }
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    if (dragFrame) return;
+    dragFrame = requestAnimationFrame(() => {
+      dragFrame = 0;
+      if (!pointer || !dragging) return;
+      tab.style.transform = "translate3d(" + pointer.x + "px," + pointer.y + "px,0) translate(-50%,-50%) scale(var(--k,1))";
+    });
   });
   const endPointer = (e: PointerEvent, cancelled: boolean): void => {
     if (!pointer || e.pointerId !== pointer.id) return;
+    // A fast flick can be coalesced down to press and release on WebKit.
+    const moved = dragging || isDrag(e.clientX - pointer.x, e.clientY - pointer.y);
     pointer = null;
-    if (dragging) {
+    if (moved) {
       dragging = false;
-      suppressClick = true;
-      window.setTimeout(() => (suppressClick = false), 400);
+      cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+      tab.style.transform = "";
+      suppressClick = !cancelled;
       tab.classList.remove("dragging");
       if (!cancelled && innerWidth > 0 && innerHeight > 0) {
         side = snapSide(e.clientX, innerWidth);
@@ -201,6 +227,7 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
   };
   tab.addEventListener("pointerup", (e) => endPointer(e, false));
   tab.addEventListener("pointercancel", (e) => endPointer(e, true));
+  tab.addEventListener("lostpointercapture", (e) => endPointer(e, true));
   tab.addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
     if (e.key === "ArrowUp") y = clampY(y - KEY_STEP);
@@ -225,7 +252,7 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
   // ---------- Open Scout ----------
   let opening = false;
   tab.addEventListener("click", (e) => {
-    if (suppressClick) {
+    if (suppressClick && e.detail !== 0) {
       suppressClick = false;
       return;
     }
@@ -250,7 +277,7 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
   // tab. Not on iPhone (topLayerTab): every top-layer element gets a
   // full-screen fixed ::backdrop, and Safari 26 takes that as a dimming layer
   // and paints the page background solid under its bottom bar.
-  const usePopover = typeof host.showPopover === "function" && topLayerTab(viewportInfo().coarse, Math.min(screen.width, screen.height));
+  const usePopover = typeof host.showPopover === "function" && topLayerTab(initialView.coarse, Math.min(screen.width, screen.height));
   if (usePopover) host.setAttribute("popover", "manual");
   const attach = (): void => {
     document.documentElement.appendChild(host);
@@ -290,6 +317,8 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
     },
     destroy() {
       window.clearTimeout(toastTimer);
+      cancelAnimationFrame(scaleFrame);
+      cancelAnimationFrame(dragFrame);
       window.visualViewport?.removeEventListener("resize", rescale);
       window.removeEventListener("resize", rescale);
       keep.disconnect();

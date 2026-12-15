@@ -152,6 +152,12 @@ const STYLE_TEXT = `
 .pill button.stop::before { content: ""; width: 11px; height: 11px; border-radius: 2px; background: #8fe3ff; box-shadow: 0 0 6px rgb(51 204 240 / 80%); }
 .pill button.stop:hover { background: rgb(51 204 240 / 34%); }
 .pill button.stop:focus-visible { outline: 2px solid #8fe3ff; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .pill { bottom: max(12px, env(safe-area-inset-bottom)); padding: 3px 3px 3px 12px; }
+  .pill button.stop { width: 44px; height: 44px; }
+}
+/* A fading pill must release the page immediately. */
+.layer:not(.on) .pill { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .glow { animation: none; }
   .orb { animation: none; opacity: calc(var(--peak) * 0.7); transform: translate(-50%, -50%); }
@@ -305,6 +311,10 @@ if (!g[FLAG]) {
   // A new pattern for every run (owner, 2026-10-24).
   const scatter = (): void => {
     if (!field) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      field.replaceChildren();
+      return;
+    }
     const { orbs, sparkles } = glowField(Math.random, onPhone());
     const dots: HTMLElement[] = [];
     for (const o of orbs) {
@@ -379,6 +389,10 @@ if (!g[FLAG]) {
       }
       host?.remove();
     };
+    if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches || (fading.classList.contains("panel-closed") && state === "waiting")) {
+      remove();
+      return;
+    }
     fading.addEventListener("transitionend", remove, { once: true });
     const timer = setTimeout(remove, FADE_OUT_MS);
     cancelRemoval = () => {

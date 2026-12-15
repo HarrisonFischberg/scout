@@ -218,6 +218,8 @@ test("scrolling up while an answer types out stays where the user put it", async
   await page.waitForTimeout(300);
   expect(await thread.evaluate((t) => t.scrollTop)).toBe(nudged);
   // The user scrolls up to read from the top; typing goes on and does not pull them back down.
+  const firstParagraph = thread.locator(".assistant p").first();
+  await firstParagraph.evaluate((p) => { p.dataset.original = "yes"; });
   await thread.hover();
   await page.mouse.wheel(0, -5000);
   await expect.poll(() => thread.evaluate((t) => t.scrollTop)).toBe(0);
@@ -225,6 +227,7 @@ test("scrolling up while an answer types out stays where the user put it", async
   await page.waitForTimeout(1000);
   expect(await thread.evaluate((t) => t.textContent?.length ?? 0)).toBeGreaterThan(typedBefore);
   expect(await thread.evaluate((t) => t.scrollTop)).toBe(0);
+  await expect(firstParagraph).toHaveAttribute("data-original", "yes");
   // Scrolling back to the bottom follows the new text again.
   await page.mouse.wheel(0, 100_000);
   await page.waitForTimeout(500);

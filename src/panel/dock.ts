@@ -14,7 +14,13 @@ export function dockComposer(doc: Document, composer: HTMLElement, typing: () =>
   const update = (): void => {
     root.classList.toggle("docked", !typing());
   };
-  new ResizeObserver(() => root.style.setProperty("--dock-h", `${Math.ceil(composer.getBoundingClientRect().height)}px`)).observe(composer);
+  let previous = -1;
+  new ResizeObserver(([entry]) => {
+    const height = Math.ceil(entry?.borderBoxSize?.[0]?.blockSize ?? composer.getBoundingClientRect().height);
+    if (height === previous) return;
+    previous = height;
+    root.style.setProperty("--dock-h", height + "px");
+  }).observe(composer, { box: "border-box" });
   doc.addEventListener("focusin", update);
   doc.addEventListener("focusout", () => setTimeout(update, 0));
   update();

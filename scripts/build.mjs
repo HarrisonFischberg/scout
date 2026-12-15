@@ -1,7 +1,7 @@
 // Bundles src/ into the Safari extension Resources folder and copies static files.
 // SCOUT_TARGET=chrome or firefox builds that browser's package into dist/<target>/
 // plus a store zip instead (scripts/targets.mjs).
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -53,11 +53,22 @@ await writeFile(join(out, "manifest.json"), JSON.stringify(manifestFor(target, m
 // Dotfiles (.DS_Store and the like) never ship in a package.
 const notDotfile = (path) => !basename(path).startsWith(".");
 await cp(join(src, "icons"), join(out, "icons"), { recursive: true, filter: notDotfile });
-const popupHtml = await readFile(join(src, "popup.html"), "utf8");
-await writeFile(
-  join(out, "popup.html"),
-  release ? popupHtml.replace(/\s*<!-- debug:start[\s\S]*?<!-- debug:end -->/g, "") : popupHtml,
-);
+// Keep the readable source in development. Both release views contain one
+// local stylesheet. Compact it in place so opening a sheet needs no extra fetch.
+async function writeView(name, path) {
+  let html = await readFile(join(src, name), "utf8");
+  if (release) {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html);
+    if (!style) throw new Error("Missing inline styles in " + name);
+    const { code } = await transform(style[1], { loader: "css", minify: true, target: ESBUILD_TARGET[target] });
+    html = html.replace(style[0], () => "<style>" + code.trim() + "</style>")
+      .replace(/\s*<!-- debug:start[\s\S]*?<!-- debug:end -->/g, "")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/\n[ \t]+/g, "\n");
+  }
+  await writeFile(path, html);
+}
+await writeView("popup.html", join(out, "popup.html"));
 
 // The iOS app's own chat screen (src/app/chat.ts, owner request 2026-11-01),
 // bundled into the app target's Chat folder. Safari builds only: Chrome and
@@ -83,7 +94,7 @@ if (target === "safari") {
       __SCOUT_TARGET__: JSON.stringify(target),
     },
   });
-  await cp(join(src, "app.html"), join(appOut, "chat.html"));
+  await writeView("app.html", join(appOut, "chat.html"));
 }
 
 console.log(`built ${target} extension to ${out} (${release ? "release" : "debug"})`);

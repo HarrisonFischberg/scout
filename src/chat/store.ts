@@ -130,6 +130,12 @@ export class ConversationStore {
     m.stopped = true;
   }
 
+  /** A painted turn lives in the thread. Release transport buffers and tool inputs. */
+  release(id: string): void {
+    const m = this.messages.get(id);
+    if (m?.status === "complete" || m?.status === "error") this.messages.delete(id);
+  }
+
   clear(): void {
     this.messages.clear();
   }

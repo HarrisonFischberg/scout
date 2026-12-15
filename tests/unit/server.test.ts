@@ -378,6 +378,18 @@ describe("protocol wire format", () => {
 });
 
 describe("ConversationStore", () => {
+  it("drops completed stream state without losing a pending subscription", () => {
+    const store = new ConversationStore();
+    store.create("live");
+    store.create("finished");
+    store.stopLocally("finished");
+    store.release("live");
+    store.release("finished");
+    expect(store.open().map((m) => m.id)).toEqual(["live"]);
+    expect(store.get("finished")).toBeUndefined();
+  });
+
+
   it("moves pending to streaming to complete and ignores repeated or out-of-order events", () => {
     const st = new ConversationStore();
     st.create("m");

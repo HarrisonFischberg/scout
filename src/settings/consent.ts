@@ -69,6 +69,10 @@ export class Consent {
 
   static async load(storage: StorageArea | undefined): Promise<Consent> {
     const got = storage ? await storage.get(CONSENT_KEY).catch(() => ({}) as Record<string, unknown>) : {};
+    return Consent.fromSnapshot(storage, got);
+  }
+
+  static fromSnapshot(storage: StorageArea | undefined, got: Record<string, unknown>): Consent {
     return new Consent(storage, parseConsent(got[CONSENT_KEY]));
   }
 

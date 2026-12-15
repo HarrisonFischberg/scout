@@ -80,7 +80,7 @@ const NOT_READ_NOTE = "Open these pages too; they were not read yet:";
  */
 const MAX_PAGE_CODES = 15;
 // Words that follow "code" on coupon sites and are not codes.
-const PAGE_WORDS = new Set([
+const PAGE_WORDS = /* @__PURE__ */ new Set([
   "GET", "SHOW", "COPY", "REVEAL", "CLICK", "TAP", "FAQ", "FAQS", "LIST", "PAGE", "SITE", "STORE", "SHOP", "DEAL", "DEALS", "SALES",
   "TERMS", "DETAILS", "POLICY", "NEEDED", "VERIFIED", "WORKS", "WORKING", "EXCLUSIVE", "EXPIRES", "EXPIRED", "MORE", "LESS", "HOW",
   "WHAT", "WHEN", "WHERE", "WHY", "WHO", "YES", "NEW", "TOP", "BEST", "LATEST", "ACTIVE", "TODAY", "TESTED", "ADDED", "SUCCESS",
@@ -133,7 +133,7 @@ export function majorSitePages(m: Merchant): string[] {
   return MAJOR_COUPON_SITES.flatMap((s) => (s.page ? [s.page({ domain: m.domain, label })] : []));
 }
 
-export const CODES_SYSTEM_PROMPT = [
+export const CODES_SYSTEM_PROMPT = /* @__PURE__ */ [
   "You find coupon, promo, and discount codes that are publicly posted online for one specific store, so they can be tested in the shopper's cart.",
   "Use web_search many times with different wordings: the store's domain and its name with 'coupon codes', 'promo code', 'discount code', 'creator discount', 'affiliate code', 'influencer code', 'code reddit', 'podcast code', 'newsletter code';",
   "and the store's name with the names of coupon sites (" + COUPON_SITES + ").",

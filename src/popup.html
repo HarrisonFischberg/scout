@@ -187,14 +187,6 @@
         fill: var(--bg-canvas); stroke: var(--text-muted); stroke-width: 3.5; stroke-linejoin: round;
       }
       .scout-mark .hub { fill: var(--text-muted); }
-      #starters { list-style: none; margin: 0; padding: 0; }
-      #starters button {
-        display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px;
-        border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: 15px; text-align: left;
-      }
-      #starters button span { flex: 1; }
-      #starters button svg.i { width: 20px; height: 20px; stroke-width: 1.6; color: var(--text-muted); }
-      #starters button:hover:not(:disabled) { color: var(--text-primary); }
       .center p { margin: 0; }
       .center h2 { margin: 0; font-size: 17px; }
       .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -203,17 +195,6 @@
         border: 1px solid var(--hairline); background: var(--bg-surface); color: var(--text-primary); font-size: 14px;
       }
       .chip:hover { border-color: var(--border-control); }
-      /* Store suggestions sit at the top of the composer box, above a full-width line. */
-      #site-suggestions {
-        list-style: none; margin: -8px -8px 8px -12px; padding: 8px 8px 8px 12px; text-align: left;
-        border-bottom: 1px solid var(--hairline);
-      }
-      #site-suggestions button {
-        display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px 6px;
-        border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: 15px; text-align: left;
-      }
-      #site-suggestions button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-      #site-suggestions button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
       .site-icon { flex: none; width: 20px; height: 20px; border-radius: 5px; object-fit: contain; }
       /* Shown when the store's own icon cannot load: its first letter, drawn from CSS so it is not part of the button's text. */
       .site-icon.tile {
@@ -594,7 +575,6 @@
            handing over mid-gesture (owner 2026-10-18, smooth sheet drag). */
         html, body { overscroll-behavior: none; }
         body { font-size: 14px; }
-        #starters button { font-size: 15px; min-height: 32px; padding: 2px 4px; }
         .composer-box { border-radius: 22px; padding: 10px 10px 8px 14px; }
         #question { font-size: 16px; }
         .composer-foot { gap: 6px; margin-top: 6px; }
@@ -705,10 +685,6 @@
       :root[data-look="apple"] .greeting { margin: auto 4px 14px; text-align: left; }
       :root[data-look="apple"] .greeting b { font-size: 28px; }
       :root[data-look="apple"] .greeting span { font-size: 15px; }
-      :root[data-look="apple"] #starters { background: var(--bg-surface); border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
-      :root[data-look="apple"] #starters li + li button { border-top: 0.5px solid var(--hairline); }
-      :root[data-look="apple"] #starters button { min-height: 40px; padding: 6px 14px; border-radius: 0; color: var(--text-primary); font-size: 15px; }
-      :root[data-look="apple"] #starters button svg.i { width: 16px; height: 16px; stroke-width: 2.2; }
       :root[data-look="apple"] .composer-box { border-radius: 20px; border-width: 0.5px; box-shadow: none; }
       :root[data-look="apple"] .round { border: 0; color: var(--accent-text); }
       :root[data-look="apple"] .round.mic { background: transparent; color: var(--accent-text); }
@@ -760,10 +736,6 @@
       :root[data-look="nightops"] .greeting { margin: 0 0 12px; text-align: left; }
       :root[data-look="nightops"] .greeting b { font-weight: 600; }
       :root[data-look="nightops"] .greeting span { font-family: var(--font-mono); font-size: 12px; }
-      :root[data-look="nightops"] #starters { border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
-      :root[data-look="nightops"] #starters li + li { border-top: 1px solid var(--hairline); }
-      :root[data-look="nightops"] #starters button { min-height: 36px; padding: 4px 12px; border-radius: 0; color: var(--text-primary); font-size: 13px; font-weight: 500; }
-      :root[data-look="nightops"] #starters button svg.i { color: var(--signal); width: 16px; height: 16px; }
       :root[data-look="nightops"] .composer-box { border-radius: 10px; box-shadow: none; }
       :root[data-look="nightops"] #question::placeholder { font-family: var(--font-mono); font-size: 13px; }
       :root[data-look="nightops"] .round, :root[data-look="nightops"] .round.mic, :root[data-look="nightops"] .round.send { border-radius: 7px; }
@@ -818,18 +790,10 @@
          UI/UX Pro Max skills): Glasshouse, Bento, Pebble, Cinema (Aurora removed 2026-10-26). The panel stays solid in every one:
          glass is only drawn natively in the setup app, and nothing here is fixed over the page or blurred. ---------- */
 
-      /* Shared by the round-two looks: starters as one-line cards, the car in a small tinted tile (still at
-         the bottom left, owner 2026-10-19), cards for tables and coupon codes, a 3 px focus ring. */
+      /* Shared table, result card and focus styles. The standalone chat keeps a compact mark. */
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #chat-view > header, :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #settings-view > header { border-bottom: 0; }
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #empty .scout-mark { width: 40px; height: 40px; padding: 8px; border-radius: 12px; background: var(--selected); fill: var(--selected); stroke: var(--accent-text); stroke-width: 3.6; }
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #empty .scout-mark .hub { fill: var(--accent-text); }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #starters { display: grid; gap: 8px; padding-bottom: 8px; }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]):not([data-look="bento"]) #starters { grid-template-columns: 1fr 1fr; }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #starters li { display: flex; min-width: 0; }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #starters button { gap: 5px; min-width: 0; min-height: 40px; padding: 4px 7px; white-space: nowrap; background: var(--bg-surface); color: var(--text-primary); font-weight: 600; font-size: 13px; line-height: 1.2; box-shadow: var(--shadow); }
-      :root:is([data-look="glasshouse"], [data-look="cinema"]) #starters button { border: 1px solid var(--hairline); border-radius: 16px; }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #starters button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-      :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) #starters button svg.i { order: -1; flex: none; width: 20px; height: 20px; padding: 2px; border-radius: 6px; background: var(--selected); color: var(--accent-text); }
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) .msg .table-wrap { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 16px; padding: 4px 12px; box-shadow: var(--shadow); }
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) .msg tr:last-child td { border-bottom: 0; }
       :root:is([data-look="glasshouse"], [data-look="bento"], [data-look="pebble"], [data-look="cinema"]) .trace .attempt { padding: 7px 10px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--hairline); }
@@ -882,10 +846,6 @@
           --danger: #ff8a80; --focus-ring: #9fb0ff; --border-control: #7d8292; --hairline: #262934; --shadow: none;
         }
       }
-      :root[data-look="bento"] #starters { grid-template-columns: 1fr 1fr; }
-      :root[data-look="bento"] #starters button { border: 0; border-radius: 18px; }
-      :root[data-look="bento"] #starters li:first-child button { background: var(--accent); color: var(--accent-on); }
-      :root[data-look="bento"] #starters li:first-child button svg.i { background: color-mix(in srgb, var(--accent-on) 18%, transparent); color: var(--accent-on); }
       :root[data-look="bento"] .composer-box, :root[data-look="bento"] .msg .table-wrap { border-color: transparent; border-radius: 24px; }
       :root[data-look="bento"] .coupon-step { background: var(--bg-surface); border-radius: 16px; padding: 8px 12px; }
       :root[data-look="bento"] .trace-body { display: grid; grid-template-columns: 1fr 1fr; border-left: 0; padding-left: 0; }
@@ -915,7 +875,7 @@
           --press: inset 2px 2px 5px rgb(0 0 0 / 45%), inset -2px -2px 5px rgb(255 255 255 / 3%);
         }
       }
-      :root[data-look="pebble"] #starters button, :root[data-look="pebble"] .composer-box { border-radius: 18px; }
+      :root[data-look="pebble"] .composer-box { border-radius: 18px; }
       :root[data-look="pebble"] .round:not(.send), :root[data-look="pebble"] fieldset.segmented { border-color: transparent; background: var(--bg-canvas); box-shadow: var(--press); }
       :root[data-look="pebble"] .round.send { box-shadow: var(--shadow); }
       :root[data-look="pebble"] .segmented label.on { background: var(--bg-surface); color: var(--accent-text); box-shadow: var(--shadow); }
@@ -966,21 +926,39 @@
         background: transparent; fill: var(--bg-canvas); stroke: var(--text-muted); stroke-width: 4; opacity: .78;
       }
       :root[data-look]:not([data-standalone]) #empty .scout-mark .hub { fill: var(--text-muted); }
-      #page-tools { margin: 0 3px 8px; }
-      #page-site { display: flex; align-items: center; gap: 6px; margin: 0 6px 6px; color: var(--text-muted); font-size: 12px; }
+      :root[data-look="glasshouse"]:not([data-standalone]) #empty {
+        background: radial-gradient(ellipse min(140px, 50%) min(110px, 50%), color-mix(in srgb, var(--accent-text) 5%, transparent), transparent);
+      }
+      :root[data-look="glasshouse"]:not([data-standalone]) #empty .scout-mark {
+        stroke: color-mix(in srgb, var(--text-muted) 80%, var(--accent-text)); stroke-width: 3.4; opacity: .9;
+      }
+      :root[data-look="glasshouse"]:not([data-standalone]) #empty .scout-mark .hub { fill: var(--accent-text); }
+      #page-tools { margin: 0 3px 9px; }
+      #page-site { display: flex; align-items: center; gap: 6px; margin: 0 6px 9px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
       #page-site :is(svg.i,.site-icon) { width: 15px; height: 15px; border-radius: 4px; }
       #page-domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      /* Contexts with four actions get two equal rows in a sheet. */
+      #page-actions:has(#site-suggestions:not([hidden])) {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
+      }
+      @media (min-width: 680px) and (pointer: coarse) {
+        #page-actions:has(#site-suggestions:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      }
       #page-actions[inert] { visibility: hidden; }
       :root[data-look] #page-actions :is(#starters,#site-suggestions),
       :root[data-look] #page-actions li { display: contents; }
       :root[data-look] #page-actions button {
         display: inline-flex; gap: 6px; align-items: center; justify-content: center; white-space: nowrap;
-        width: auto; min-height: 32px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--hairline);
+        min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--hairline);
         background: var(--bg-surface); color: var(--text-primary); box-shadow: none;
         font: 500 13px/1.3 -apple-system,system-ui,sans-serif;
       }
-      :root[data-look] #page-actions button svg.i { order: -1; width: 15px; height: 15px; padding: 0; background: none; color: var(--text-secondary); }
+      :root[data-look] #page-actions button svg.i { flex: none; width: 15px; height: 15px; color: var(--text-secondary); }
+      :root[data-look] #page-actions #page-coupon svg.i { color: var(--accent-text); }
+      @media (prefers-reduced-motion: no-preference) {
+        #page-actions button, .composer-box, #model-pill { transition: border-color 140ms, background-color 140ms; }
+      }
       :root[data-look] #page-actions button:hover:not(:disabled) { background: var(--bg-subtle); border-color: var(--border-control); }
       :root[data-look] #page-actions button:active:not(:disabled) { background: var(--selected); }
       :root[data-look] #page-actions button:focus-visible { outline-offset: 1px; }
@@ -992,23 +970,37 @@
         :root[data-look] #page-actions button { min-height: 44px; }
         #jump-latest { width: 44px; height: 44px; }
       }
+      @media (max-width: 389px) {
+        :root[data-look] #page-actions button { padding: 0 7px; gap: 4px; }
+      }
       @media (max-width: 370px) {
-        :root[data-look] #page-actions button { padding: 0 8px; font-size: 12px; }
+        :root[data-look] #page-actions button { padding: 0 6px; gap: 4px; font-size: 12px; }
+        :root[data-look] #page-actions:has(#page-coupon:not([hidden])) #starters svg { display: none; }
+      }
+      @media (max-width: 335px) {
+        :root[data-look] #page-actions:has(#page-coupon:not([hidden])) #page-coupon svg { display: none; }
       }
       @media (max-height: 400px) {
         #page-site { display: none; }
       }
-      :root[data-look] .composer-box { border-radius: 21px; padding: 10px; border: 1px solid var(--hairline); box-shadow: 0 2px 5px #0001; }
+      :root[data-look] .composer-box { border-radius: 23px; padding: 10px; border: 1px solid var(--hairline); box-shadow: 0 2px 4px #00000009, 0 5px 14px #00000008; }
       :root[data-look] #question { font: 16px/1.45 -apple-system,system-ui,sans-serif; padding: 5px 7px; }
       :root[data-look] #question::placeholder { font: inherit; }
-      :root[data-look] .composer-box:has(#question:focus-visible) { border-color: var(--border-control); box-shadow: 0 0 0 1px var(--border-control); }
+      :root[data-look] .composer-box:has(#question:focus-visible) {
+        border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
+      }
       :root[data-look] .composer-foot > #model-pill { margin-left: auto; margin-right: 4px; }
       :root[data-look] .composer-foot { gap: 4px; align-items: center; }
       :root[data-look] .composer-foot .segmented { background: var(--bg-canvas); padding: 2px; border-radius: 24px; align-self: center; }
       :root[data-look] .composer-foot .segmented label { border-radius: 24px; }
       :root[data-look] .composer-foot .round { border: 0; border-radius: 50%; }
       :root[data-look] :is(#plus,#mic,#model-pill) { background: transparent; border: 0; color: var(--text-secondary); padding: 0 4px; }
-      :root[data-look] #model-pill { font: 12px -apple-system,system-ui,sans-serif; text-transform: none; letter-spacing: normal; }
+      :root[data-look] #model-pill { gap: 3px; font: 500 12px -apple-system,system-ui,sans-serif; text-transform: none; letter-spacing: normal; }
+      #model-pill svg.i { width: 13px; height: 13px; flex: none; }
+      #model-pill[aria-expanded="true"] svg.i { transform: rotate(180deg); }
+      @media (hover: hover) {
+        :root[data-look] .composer-foot :is(#plus,#mic,#model-pill):hover { background: var(--bg-subtle); color: var(--text-primary); }
+      }
       :root[data-look] .composer-box:has(#question:placeholder-shown) #send,
       :root[data-look] #send:disabled { opacity: 1; background: var(--text-primary); color: var(--bg-canvas); }
       :root[data-look] #mic[aria-pressed=true] { background: var(--accent); color: var(--accent-on); }
@@ -1023,6 +1015,10 @@
         :root[data-look] .composer-foot :is(.round,#model-pill,.segmented label) { min-height: 44px; min-width: 44px; }
         :root[data-look] .composer-foot { gap: 1px; }
         :root[data-look] .composer-foot .segmented { padding: 0; }
+        /* Keep Send reachable for multiline drafts as the iPhone keyboard rises. */
+        :root[data-look] #question { max-height: clamp(36px, calc(var(--sheet-height, 100vh) - 298px), 140px); }
+        body[data-short-keyboard] #page-tools { display: none; }
+        :root[data-look] body[data-short-keyboard] #question { max-height: clamp(36px, calc(var(--sheet-height, 100vh) - 200px), 120px); }
         :root[data-look] #composer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
         :root[data-look]:not(.docked) #composer { margin-bottom: 0; }
       }
@@ -1085,8 +1081,7 @@
           <button id="no-key-open" class="btn primary" type="button">Add API key</button>
         </section>
 
-        <!-- Owner design 2026-10-17: only the outline Scout truck, with the starters as
-             plain lines just above the composer. -->
+        <!-- A quiet home with contextual actions docked above the question. -->
         <section id="empty" aria-label="New chat" hidden>
           <svg class="scout-mark" viewBox="0 0 64 64" aria-hidden="true">
             <polygon points="13,26 16.5,11 36,11 40.5,26"/><polygon points="21,16 32.5,16 34.5,23 21,23"/>
@@ -1197,6 +1192,7 @@
             </fieldset>
             <button id="model-pill" type="button" aria-label="Change model" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
               <span id="model-pill-text"></span>
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <button id="mic" class="round mic" type="button" aria-label="Dictate" aria-pressed="false" title="Dictate">
               <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
