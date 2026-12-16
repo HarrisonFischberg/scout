@@ -136,7 +136,7 @@ test.describe("Scout app chat", () => {
     await page.reload();
     await page.getByRole("button", { name: "Chats" }).click();
     await expect(page.getByRole("dialog", { name: "Chats" }).locator(".open")).toHaveCount(1);
-    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close" }).click();
+    await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "Close", exact: true }).click();
     await page.getByLabel("Message").fill("Hi again");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.locator(".msg.assistant")).toHaveCount(1);
@@ -185,7 +185,7 @@ test.describe("Scout app chat", () => {
     await expect(list.locator(".open")).toHaveCount(0);
     await list.getByRole("button", { name: "Undo" }).click();
     await expect(list.locator(".open")).toHaveCount(1);
-    await list.getByRole("button", { name: "Close" }).click();
+    await list.getByRole("button", { name: "Close", exact: true }).click();
 
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
@@ -229,7 +229,7 @@ test.describe("Scout app chat", () => {
     await settings.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-5-5");
     await settings.getByRole("button", { name: "Safari setup" }).click();
     expect(await page.evaluate(() => (window as unknown as { __setupOpened?: boolean }).__setupOpened)).toBe(true);
-    await settings.getByRole("button", { name: "Close" }).click();
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByLabel("Message").fill("hi");
     await page.getByRole("button", { name: "Send" }).click();
     await page.getByRole("button", { name: "Agree and send" }).click();
@@ -249,7 +249,7 @@ test.describe("Scout app chat", () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __keychain: Record<string, string> }).__keychain.look)).toBe("nightops");
     // The API key is untouched by the look.
     expect(await page.evaluate(() => (window as unknown as { __keychain: Record<string, string> }).__keychain.anthropic)).toBe("sk-ant-test-synthetic-key-0000000000");
-    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should Scout do?" })).toBeVisible();
   });
 
