@@ -167,6 +167,51 @@ describe("retention expiry", () => {
     expect(order.sort()).toEqual(["gave up", "next"]);
   });
 
+  it("a read resolving after a lock timeout cannot publish stale data", async () => {
+    let release!: () => void;
+    const read = new Promise<void>((resolve) => { release = resolve; });
+    const writes: string[] = [];
+    await expect(withLock("delayed", async (assertHeld) => {
+      await read;
+      assertHeld();
+      writes.push("old");
+    }, 20)).rejects.toThrow("storage lock timed out");
+    await withLock("delayed", async () => { writes.push("new"); });
+    release();
+    await read;
+    expect(writes).toEqual(["new"]);
+  });
+
+  it("a Clear that timed out while queued or waiting for storage leaves the history alone", async () => {
+    for (const queued of [true, false]) {
+      const original = [entry(0, "keep")];
+      const s = fakeStorage({ history: original });
+      const controller = new AbortController();
+      if (queued) controller.abort();
+      const get = s.get;
+      s.get = async (keys) => {
+        const got = await get(keys);
+        controller.abort();
+        return got;
+      };
+      await expect(clearHistory(s, controller.signal)).rejects.toThrow("Clear timed out");
+      expect(s.data.history).toEqual(original);
+    }
+  });
+
+  it("Clear waits for a rating already in progress and includes it in Undo", async () => {
+    const s = fakeStorage({ history: [entry(0, "one")], ratings: { old: "up" } });
+    const get = s.get;
+    s.get = async (keys) => {
+      const got = await get(keys);
+      if (keys === "ratings") await new Promise((resolve) => setTimeout(resolve, 10));
+      return got;
+    };
+    const [, undo] = await Promise.all([saveRating(s, "recent", "down"), clearHistory(s)]);
+    expect(undo.ratings).toEqual({ old: "up", recent: "down" });
+    expect(await loadRatings(s)).toEqual({});
+  });
+
   it("an entry exactly at the cutoff is expired", () => {
     expect(pruneHistory([entry(7)], "7", NOW)).toEqual([]);
   });

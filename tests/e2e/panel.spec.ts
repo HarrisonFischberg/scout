@@ -22,7 +22,7 @@ function sse(text: string): string {
 
 // The tab the popup opens on and whether it is private come from
 // sessionStorage, so a test can "switch tabs" and reload (reopen the panel).
-async function openPanel(page: Page, tab: { id: number; incognito?: boolean; holdDraft?: boolean }): Promise<void> {
+async function openPanel(page: Page, tab: { id?: number; incognito?: boolean; holdDraft?: boolean }): Promise<void> {
   await page.addInitScript(
     ({ key, pageData, firstTab }) => {
       const g = globalThis as unknown as Record<string, unknown>;
@@ -57,9 +57,9 @@ async function openPanel(page: Page, tab: { id: number; incognito?: boolean; hol
           local: {
             get: async (k: string | string[]) => {
               const list = Array.isArray(k) ? k : [k];
-              if (firstTab.holdDraft && list.includes("draft:" + tab.id)) {
+              if (firstTab.holdDraft && list.includes("draft:regular:" + tab.id)) {
                 await new Promise<void>((resolve) => window.addEventListener("release-draft", () => resolve(), { once: true }));
-                return { ["draft:" + tab.id]: { at: Date.now(), text: "Earlier draft" } };
+                return { ["draft:regular:" + tab.id]: { at: Date.now(), text: "Earlier draft" } };
               }
               return JSON.parse(JSON.stringify(Object.fromEntries(list.filter((x) => x in fake.data).map((x) => [x, fake.data[x]]))));
             },
@@ -95,7 +95,7 @@ async function portHellos(page: Page): Promise<Array<{ name: string; type: strin
   return log.filter((m) => m.type === "panel.hello");
 }
 
-async function switchTab(page: Page, tab: { id: number; incognito?: boolean }): Promise<void> {
+async function switchTab(page: Page, tab: { id?: number; incognito?: boolean }): Promise<void> {
   await page.evaluate((t) => sessionStorage.setItem("__tab", JSON.stringify(t)), tab);
   await page.reload();
 }
@@ -143,6 +143,51 @@ test("a general question with tools includes only the page hint, without its bod
   );
 });
 
+test("New chat wins over a delayed history selection in both the visible thread and the next request", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("https://api.anthropic.com/v1/messages", (r) => {
+    requests.push(r.request().postData() ?? "");
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse(requests.length === 1 ? "Earlier fixture answer" : "Fresh answer") });
+  });
+  await openPanel(page, { id: 11 });
+  const ask = page.getByLabel("Ask about this page");
+  const log = page.getByRole("log");
+  const fresh = page.getByRole("button", { name: "New chat", exact: true });
+  await ask.fill("Earlier fixture question");
+  await ask.press("Enter");
+  await expect(log.getByText("Earlier fixture answer")).toBeVisible();
+  await fresh.click();
+  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  const row = page.locator("#chats-list .chat-open").filter({ hasText: "Earlier fixture question" });
+  await expect(row).toBeVisible();
+  await page.evaluate(() => {
+    type Get = (keys: string | string[]) => Promise<Record<string, unknown>>;
+    const local = (globalThis as unknown as { browser: { storage: { local: { get: Get } } } }).browser.storage.local;
+    const read = local.get.bind(local);
+    local.get = async (keys) => {
+      if (![keys].flat().includes("history")) return read(keys);
+      local.get = read;
+      const result = await read(keys);
+      await new Promise<void>((resolve) => {
+        window.addEventListener("release-history", () => resolve(), { once: true });
+        document.documentElement.dataset.historyHeld = "yes";
+      });
+      return result;
+    };
+  });
+  await row.click();
+  await expect(page.locator("html")).toHaveAttribute("data-history-held", "yes");
+  await fresh.click();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-history")));
+  await ask.fill("A fresh question");
+  await ask.press("Enter");
+  await expect(log.getByText("Fresh answer")).toBeVisible();
+  await expect(log.getByText("Earlier fixture answer")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toContain("A fresh question");
+  expect(requests[1]).not.toContain("Earlier fixture");
+});
+
 test("the panel works in Private Browsing like in any other tab, and marks the chat as private", async ({ page }) => {
   await openPanel(page, { id: 3, incognito: true });
   await expect(page.locator("#page-actions")).toBeVisible();
@@ -152,7 +197,7 @@ test("the panel works in Private Browsing like in any other tab, and marks the c
   expect(hellos.map((h) => [h.name, h.type, h.payload.tabId])).toEqual([["scout-panel", "panel.hello", 3]]);
   // Its conversation is listed for deletion when the tab closes (src/panel/state.ts).
   const stored = await page.evaluate(() => (globalThis as unknown as { __fake: { data: Record<string, unknown> } }).__fake.data);
-  const conv = (stored.tabState as Record<string, { conv: string }>)["3"]?.conv;
+  const conv = (stored.tabState as Record<string, { conv: string }>)["private:3"]?.conv;
   expect(conv).toBeTruthy();
   expect(stored.privateConversations).toEqual({ "3": [conv] });
 });
@@ -510,6 +555,30 @@ test("the panel accepts typing before draft storage returns and preserves the ne
   await expect(field).toBeVisible({ timeout: 3000 });
   await field.fill("My newer draft");
   await page.evaluate(() => window.dispatchEvent(new Event("release-draft")));
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake") ?? "{}").data?.["draft:22"]?.text)).toBe("My newer draft");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake") ?? "{}").data?.["draft:regular:22"]?.text)).toBe("My newer draft");
   await expect(field).toHaveValue("My newer draft");
+});
+
+test("a private composer draft stays in its tab scope even if the ID is reused", async ({ page }) => {
+  await openPanel(page, { id: 42, incognito: true });
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Private draft");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake")!).data["draft:private:42"]?.text)).toBe("Private draft");
+  await switchTab(page, { id: 42 });
+  await expect(page.locator("#page-actions")).toBeVisible();
+  await expect(field).toHaveValue("");
+  await switchTab(page, { id: 42, incognito: true });
+  await expect(field).toHaveValue("Private draft");
+});
+
+test("unidentified private panels do not persist drafts in a shared slot", async ({ page }) => {
+  await openPanel(page, { incognito: true });
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Private draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await switchTab(page, {});
+  await expect(field).toBeVisible();
+  const keys = await page.evaluate(() => Object.keys(JSON.parse(sessionStorage.getItem("__fake")!).data));
+  expect(keys.filter(k => k.startsWith("draft:"))).toEqual([]);
+  await expect(field).toHaveValue("");
 });

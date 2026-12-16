@@ -7,7 +7,7 @@ import { nativeSend } from "../keychain";
 import { loadPageAccess, normalizeSite, parsePolicy, savePageAccess, withoutAlwaysAllow, type PageAccess } from "../permissions/gate";
 import { TARGET } from "../platform";
 import { KIND_LABEL, type SensitiveKind } from "../safety/classifier";
-import { clearShared, loadHistory, summarizeShared, type Retention, type StorageArea } from "../settings/settings";
+import { clearShared, loadPanelHistory, summarizeShared, type Retention, type StorageArea } from "../settings/settings";
 import { sharedLabel } from "./attach";
 
 function el<T extends HTMLElement>(id: string): T {
@@ -16,6 +16,7 @@ function el<T extends HTMLElement>(id: string): T {
 
 export interface AccessViewDeps {
   storage: StorageArea | undefined;
+  privateTab?: string;
   /** The site of the page Scout is open on, for "Block this site". */
   currentHost: string | null;
   retention: () => Retention;
@@ -156,8 +157,8 @@ export function accessView(d: AccessViewDeps): { renderAccess: () => Promise<voi
 
   // Spec 10: what each conversation shared, and clearing it.
   async function renderShared(): Promise<void> {
-    const entries = storage ? await loadHistory(storage, d.retention(), Date.now()).catch(() => []) : [];
-    const groups = summarizeShared(entries);
+    const history = storage ? await loadPanelHistory(storage, d.retention(), Date.now(), d.privateTab).catch(() => null) : null;
+    const groups = summarizeShared(history?.entries ?? []);
     sharedList.replaceChildren(
       ...(groups.length
         ? groups.map((g) => {
@@ -175,7 +176,7 @@ export function accessView(d: AccessViewDeps): { renderAccess: () => Promise<voi
               },
             });
           })
-        : [listRow("Nothing shared in saved conversations.")]),
+        : [listRow(storage && !history ? "Could not load shared records. Try again." : "Nothing shared in saved conversations.")]),
     );
   }
   el("shared-clear-all").addEventListener("click", () => {

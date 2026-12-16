@@ -457,6 +457,42 @@ describe("paused server-tool turns (pause_turn)", () => {
 });
 
 describe("interrupted provider responses", () => {
+  it("anthropic keeps partial text but rejects a message stop before the text block closes", async () => {
+    const frames = [
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial" } },
+      { type: "message_stop" },
+    ];
+    const stream = createProvider("anthropic", { apiKey: "k", fetch: async () => sse(frames) }).stream(req);
+    expect((await stream.next()).value).toEqual({ type: "text", delta: "Partial" });
+    await expect(stream.next()).rejects.toMatchObject({ code: "stream_error" });
+  });
+
+  it("anthropic rejects a tool stop reason while arguments are still arriving", async () => {
+    const frames = [
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_1", name: "click" } },
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"ref":' } },
+      { type: "message_delta", delta: { stop_reason: "tool_use" } },
+    ];
+    const stream = createProvider("anthropic", { apiKey: "k", fetch: async () => sse(frames) }).stream(req);
+    await expect(stream.next()).rejects.toMatchObject({ code: "stream_error" });
+  });
+
+  it("anthropic never resumes a paused response with an unfinished server tool block", async () => {
+    let calls = 0;
+    const fetch: FetchLike = async () => {
+      calls++;
+      return sse([
+        { type: "content_block_start", index: 0, content_block: { type: "server_tool_use", id: "s", name: "web_search" } },
+        { type: "message_delta", delta: { stop_reason: "pause_turn" } },
+        { type: "message_stop" },
+      ]);
+    };
+    const stream = createProvider("anthropic", { apiKey: "k", fetch }).stream(req);
+    await expect(collect(stream)).rejects.toMatchObject({ code: "stream_error" });
+    expect(calls).toBe(1);
+  });
+
   for (const id of ["anthropic", "openai"] as const) {
     it(id + " keeps text and rejects a clean EOF without a terminal event", async () => {
       const frame = id === "anthropic"

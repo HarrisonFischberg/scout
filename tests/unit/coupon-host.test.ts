@@ -9,7 +9,7 @@ import type { OverlayRequest } from "../../src/content-api";
 import type { CartState } from "../../src/coupons/finder";
 import type { CouponPage } from "../../src/coupons/tab-page";
 import { ProviderError, type ProviderClient } from "../../src/providers";
-import { CouponHost, failReason, COUPON_QUESTION, COUPON_PROGRESS_KEY, lostSummary, parseProgress } from "../../src/server/coupon-host";
+import { CouponHost, failReason, COUPON_QUESTION, COUPON_PROGRESS_KEY, lostSummary, parseProgress, type CouponHostDeps } from "../../src/server/coupon-host";
 
 // The web search finds nothing: the only code is the one the store's page shows.
 const quiet: ProviderClient = {
@@ -48,7 +48,7 @@ const progressStore = (): Progress => {
   return store;
 };
 
-function fake(page: CouponPage, blocked?: string, progress?: Progress) {
+function fake(page: CouponPage, blocked?: string, progress?: Progress, storage?: Progress, overrides: Partial<CouponHostDeps> = {}) {
   const overlay: OverlayRequest[] = [];
   const saved: Array<{ conv: string; question: string; answer: string }> = [];
   const posted: Array<Record<string, unknown>> = [];
@@ -61,7 +61,9 @@ function fake(page: CouponPage, blocked?: string, progress?: Progress) {
     overlay: async (_tab, req) => void overlay.push(req),
     save: async (e) => void saved.push(e),
     ...(progress ? { progress } : {}),
+    ...(storage ? { storage } : {}),
     now: () => 1000,
+    ...overrides,
   });
   const port = { postMessage: (m: unknown) => void posted.push((m as { payload: Record<string, unknown> }).payload) };
   return { host, overlay, saved, posted, port };
@@ -76,6 +78,120 @@ const until = async (ok: () => boolean, ms = 20_000): Promise<void> => {
 };
 
 describe("coupon host", () => {
+  it("a tab close or wipe during startup cannot start a search afterward", async () => {
+    for (const stage of ["policy", "provider", "page"] as const) {
+      for (const close of [true, false]) {
+        let release!: () => void, started!: () => void;
+        const entered = new Promise<void>((ok) => { started = ok; });
+        const gate = new Promise<void>((ok) => { release = ok; });
+        const progress = progressStore();
+        const f = fake(cartPage(), undefined, progress, undefined, {
+          blocked: async () => { if (stage === "policy") { started(); await gate; } return null; },
+          provider: async () => { if (stage === "provider") { started(); await gate; } return quiet; },
+          page: async () => { if (stage === "page") { started(); await gate; } return cartPage(); },
+        });
+        const pending = f.host.start({ tab_id: 1, provider: "anthropic", model: "m", incognito: true, conv: "private" });
+        await entered;
+        if (close) f.host.stopForTab(1);
+        else await f.host.stopAll();
+        release();
+        await expect(pending).rejects.toThrow(/stopped/i);
+        expect(f.host.running(1)).toBe(false);
+        expect(f.host.list().runs).toEqual([]);
+        expect(f.overlay).toEqual([]);
+        expect(f.saved).toEqual([]);
+        expect(progress.data[COUPON_PROGRESS_KEY]).toBeUndefined();
+      }
+    }
+  });
+
+  it("stopAll waits for recovered summaries before a wipe", async () => {
+    const progress = progressStore();
+    progress.data[COUPON_PROGRESS_KEY] = { "2": { tab_id: 2, conv: "chat", started_at: 2, tried: 1 } };
+    let release!: () => void, started!: () => void;
+    const saving = new Promise<void>((ok) => { started = ok; });
+    const gate = new Promise<void>((ok) => { release = ok; });
+    const order: string[] = [];
+    const f = fake(cartPage(), undefined, progress, undefined, { save: async () => { started(); await gate; order.push("save"); } });
+    await saving;
+    const stopped = f.host.stopAll().then(() => order.push("wipe"));
+    await new Promise((ok) => setTimeout(ok, 1));
+    release();
+    await Promise.all([stopped, f.host.ready]);
+    expect(order).toEqual(["save", "wipe"]);
+  });
+
+  it("preserves regular progress when the tab closes during worker startup", async () => {
+    const progress = progressStore();
+    progress.data[COUPON_PROGRESS_KEY] = { "5": { tab_id: 5, conv: "regular", started_at: 500, tried: 2 } };
+    const f = fake(cartPage(), undefined, progress);
+    f.host.stopForTab(5);
+    await f.host.ready;
+    expect(f.saved).toHaveLength(1);
+    expect(f.saved[0]).toMatchObject({ conv: "regular" });
+    expect(f.host.status(5)).toEqual({});
+  });
+
+  it("closing a tab during recovery leaves no summary for the next user of the tab number", async () => {
+    const progress = progressStore(), local = progressStore();
+    local.data.privateConversations = { "1": ["private"] };
+    progress.data[COUPON_PROGRESS_KEY] = { "1": { tab_id: 1, incognito: true, conv: "private", started_at: 500, tried: 2 } };
+    let release!: () => void, started!: () => void;
+    const saving = new Promise<void>((ok) => { started = ok; });
+    const gate = new Promise<void>((ok) => { release = ok; });
+    const f = fake(cartPage(), undefined, progress, local, { save: () => { started(); return gate; } });
+    await saving;
+    f.host.stopForTab(1);
+    release();
+    await f.host.ready;
+    expect(f.host.status(1)).toEqual({});
+  });
+
+  it("recovers only private summaries still owned by the original tab", async () => {
+    const progress = progressStore(), local = progressStore();
+    const row = { incognito: true, conv: "private", tab_id: 1, started_at: 500, tried: 2 };
+    local.data.privateConversations = { "1": ["private"], "2": ["other"] };
+    progress.data[COUPON_PROGRESS_KEY] = {
+      "1": row,
+      "2": { ...row, tab_id: 2, conv: "closed" },
+      "3": { ...row, tab_id: 3, incognito: "true" },
+    };
+    const f = fake(cartPage(), undefined, progress, local);
+    await f.host.ready;
+    expect(f.saved).toHaveLength(1);
+    expect(f.saved[0]).toMatchObject({ conv: "private", privateTab: "1" });
+    expect(f.host.status(2)).toEqual({});
+    f.host.stopForTab(1);
+    expect(f.host.status(1)).toEqual({});
+  });
+
+  it("removes a private run on close, without saving it or leaving per-store statistics", async () => {
+    const progress = progressStore(), local = progressStore();
+    const f = fake(cartPage(), undefined, progress, local);
+    await f.host.start({ tab_id: 1, provider: "anthropic", model: "m", conv: "secret", incognito: true });
+    await until(() => !!f.host.status(1).run?.prompt_id);
+    expect(progress.data[COUPON_PROGRESS_KEY]).toMatchObject({ "1": { incognito: true, conv: "secret" } });
+    expect(f.host.list().runs[0]).toMatchObject({ tab_id: 1, incognito: true, conv: "secret" });
+    f.host.stopForTab(1);
+    expect(f.host.status(1)).toEqual({});
+    expect(f.host.list().runs).toEqual([]);
+    await f.host.stopAll();
+    expect(f.saved).toEqual([]);
+    expect(progress.data[COUPON_PROGRESS_KEY]).toEqual({});
+    expect(local.data).toEqual({});
+  }, 30_000);
+
+  it("never checkpoints private progress into the local fallback, but still saves an open tab's summary", async () => {
+    const local = progressStore();
+    const f = fake(cartPage(), undefined, local, local);
+    await f.host.start({ tab_id: 2, provider: "anthropic", model: "m", conv: "p2", incognito: true });
+    await until(() => !!f.host.status(2).run?.prompt_id);
+    expect(local.data).toEqual({ [COUPON_PROGRESS_KEY]: {} });
+    f.host.answer({ tab_id: 2, prompt_id: f.host.status(2).run!.prompt_id!, more: false });
+    await until(() => !!f.saved.length);
+    expect(f.saved[0]).toMatchObject({ conv: "p2", privateTab: "2" });
+  }, 30_000);
+
   it("keeps running with no panel open; a panel that opens later catches up, answers the waiting question, and the outcome is saved", async () => {
     const f = fake(cartPage());
     await f.host.start({ tab_id: 1, provider: "anthropic", model: "m", conv: "c1" });
