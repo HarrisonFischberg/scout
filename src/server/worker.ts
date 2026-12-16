@@ -234,6 +234,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
           ...(e.sources.length ? { sources: e.sources.map((x) => ({ ...x, url: savedUrl(x.url) })).filter((x) => x.url) } : {}),
         },
         e.replaces !== undefined ? { conv: e.conv, question: e.question, answer: e.replaces } : undefined,
+        e.privateTab,
       );
     },
     now: () => Date.now(),
@@ -264,7 +265,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     save: async (e) => {
       if (!storage) return;
       const { retention } = await loadSettings(storage);
-      await appendHistory(storage, retention, { at: e.at, question: e.question, answer: e.answer, kind: "agent", conv: e.conv });
+      await appendHistory(storage, retention, { at: e.at, question: e.question, answer: e.answer, kind: "agent", conv: e.conv }, undefined, e.privateTab);
     },
     now: () => Date.now(),
   });
@@ -288,13 +289,13 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     save: async (e) => {
       if (!storage) return;
       const { retention } = await loadSettings(storage);
-      await appendHistory(storage, retention, { at: e.at, question: e.question, answer: e.answer, kind: "coupons", ...(e.conv ? { conv: e.conv } : {}), ...(e.site ? { site: e.site } : {}) });
+      await appendHistory(storage, retention, { at: e.at, question: e.question, answer: e.answer, kind: "coupons", ...(e.conv ? { conv: e.conv } : {}), ...(e.site ? { site: e.site } : {}) }, undefined, e.privateTab);
     },
     now: () => Date.now(),
   });
 
   const handlers = {
-    "coupons.start": (p: { tab_id: number; window_id?: number; provider: Provider; model: string; effort?: Effort; conv?: string; phone?: boolean; site?: string }) => couponHost.start(p),
+    "coupons.start": (p: Parameters<CouponHost["start"]>[0]) => couponHost.start(p),
     "coupons.stop": (p: { tab_id: number }) => couponHost.stop(p.tab_id),
     "consent.set": (p: { provider: Provider; allowed: boolean }) => {
       consents.set(p.provider, p.allowed);
@@ -346,6 +347,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     "chat.start": (p: {
       message_id: string;
       conv: string;
+      private_tab?: string;
       provider: Provider;
       model: string;
       effort?: Effort;

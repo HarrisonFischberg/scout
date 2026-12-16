@@ -50,7 +50,7 @@ interface Fake {
   content: ContentRequest[];
   overlay: OverlayRequest[];
   icons: Array<[number, boolean]>;
-  saved: Array<{ conv: string; question: string; answer: string }>;
+  saved: Array<{ conv: string; privateTab?: string; question: string; answer: string }>;
   panelOpens: number;
   posted: Array<Record<string, unknown>>;
   navigated: Array<[number, string]>;
@@ -88,7 +88,7 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
     openPanel: async () => void f.panelOpens++,
     save: async (e) => {
       if (opts.saveMs) await settle(opts.saveMs);
-      f.saved.push({ conv: e.conv, question: e.question, answer: e.answer });
+      f.saved.push({ conv: e.conv, question: e.question, answer: e.answer, ...(e.privateTab ? { privateTab: e.privateTab } : {}) });
     },
     now: () => Date.now(),
     keepMs: 50,
@@ -100,6 +100,15 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("task host", () => {
+  it("carries the private tab from either the browser or the panel to the saved result", async () => {
+    for (const fromTab of [true, false]) {
+      const f = fake(scripted([[finish("done")]]), { tabs: [{ id: 2, url: "https://shop.test/", title: "Shop", incognito: fromTab }] });
+      const { task_id } = await f.host.start({ tab_id: 2, conv: "secret", incognito: !fromTab, goal: "read", source: "panel" });
+      await f.host.outcome(task_id);
+      expect(f.saved).toEqual([{ conv: "secret", privateTab: "2", question: "read", answer: "done" }]);
+    }
+  });
+
   it("runs in Private Browsing like in any other tab", async () => {
     const priv = fake(scripted([[finish("x")]]), { tabs: [{ id: 1, url: "https://shop.test/", title: "Shop", incognito: true }] });
     await expect(priv.host.start({ tab_id: 1, goal: "go" })).resolves.toHaveProperty("task_id");

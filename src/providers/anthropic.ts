@@ -272,7 +272,8 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
               throw new ProviderError("anthropic", "stream_error");
           }
         }
-        if ((!finished && !stop) || stop === "max_tokens" || stop === "model_context_window_exceeded") {
+        // A terminal event cannot complete or resume a partially received block.
+        if (blocks.size || (!finished && !stop) || stop === "max_tokens" || stop === "model_context_window_exceeded") {
           throw new ProviderError("anthropic", "stream_error");
         }
         outputTokens += respOut;

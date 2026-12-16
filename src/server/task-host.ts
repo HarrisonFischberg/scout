@@ -43,7 +43,7 @@ export interface TaskHostDeps {
   setIcon(tabId: number, active: boolean): Promise<void>;
   /** Brings the panel up when a confirmation waits and no panel is open (best effort). */
   openPanel(): Promise<void>;
-  save(entry: { at: number; conv: string; question: string; answer: string }): Promise<void>;
+  save(entry: { at: number; conv: string; privateTab?: string; question: string; answer: string }): Promise<void>;
   now(): number;
   /** How long a finished task stays available for task.status. Default 2 minutes. */
   keepMs?: number;
@@ -143,7 +143,7 @@ export class TaskHost {
   }
 
   /** Starts a task on a tab. Throws BridgeError when the gate refuses. */
-  async start(p: { tab_id: number; goal: string; conv?: string; source?: "panel" | "chat"; workflow?: WorkflowRun }, scheduledUrl?: string): Promise<{ task_id: string }> {
+  async start(p: { tab_id: number; goal: string; incognito?: boolean; conv?: string; source?: "panel" | "chat"; workflow?: WorkflowRun }, scheduledUrl?: string): Promise<{ task_id: string }> {
     const goal = p.goal.trim();
     if (!goal) throw new BridgeError("schema-error", "goal is empty");
     if (this.running(p.tab_id)) throw new BridgeError("blocked-by-user", "A task is already running on this tab. Stop it first.");
@@ -319,7 +319,8 @@ export class TaskHost {
         record.prompt = undefined;
         this.set(() => this.tasks.delete(task_id), deps.keepMs ?? 120_000);
         if (p.conv && record.source === "panel") {
-          await deps.save({ at: deps.now(), conv: p.conv, question: goal, answer: out.summary }).catch(() => undefined);
+          const owner = tab.incognito || p.incognito ? { privateTab: String(tabId) } : {};
+          await deps.save({ at: deps.now(), conv: p.conv, question: goal, answer: out.summary, ...owner }).catch(() => undefined);
         }
         // After the save, so stopAll knows nothing more is written.
         resolveFinished(out);

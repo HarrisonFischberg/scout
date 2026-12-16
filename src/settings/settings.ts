@@ -4,6 +4,7 @@ import type { Provider } from "../keychain";
 import { EFFORTS, type Effort } from "../providers/types";
 import { browserName, siteAccessSettings, TARGET } from "../platform";
 import { withLock } from "./lock";
+import { PRIVATE_CONVS_KEY, parsePrivateConvs, privateOwner } from "./private-conversations";
 
 export type Retention = "off" | "7" | "30";
 
@@ -181,19 +182,35 @@ function parseSources(raw: unknown[]): NonNullable<HistoryEntry["sources"]> {
     .slice(0, 50);
 }
 
-// Loads history, writes back the pruned list, and returns it.
-export async function loadHistory(
+// Prune across the complete history, including chats hidden in another tab.
+async function readHistory(
   storage: StorageArea,
   retention: Retention,
   now: number,
-): Promise<HistoryEntry[]> {
-  return withLock(HISTORY_KEY, async () => {
-    const got = await storage.get(HISTORY_KEY);
+  withOwners: boolean,
+): Promise<{ entries: HistoryEntry[]; owners: unknown }> {
+  return withLock(HISTORY_KEY, async (assertHeld) => {
+    const got = await storage.get(withOwners ? [HISTORY_KEY, PRIVATE_CONVS_KEY] : HISTORY_KEY);
+    assertHeld();
     const all = parseHistory(got[HISTORY_KEY]);
     const kept = pruneHistory(all, retention, now);
     if (kept.length !== all.length) await storage.set({ [HISTORY_KEY]: kept });
-    return kept;
+    return { entries: kept, owners: got[PRIVATE_CONVS_KEY] };
   });
+}
+
+export async function loadHistory(storage: StorageArea, retention: Retention, now: number): Promise<HistoryEntry[]> {
+  return (await readHistory(storage, retention, now, false)).entries;
+}
+
+/** The Chats menu, Settings and per-chat reads must agree on which records
+ * this panel can show. Read history and ownership together so a stale or
+ * failed second lookup cannot expose private titles or shared page names. */
+export async function loadPanelHistory(storage: StorageArea, retention: Retention, now: number, privateTab?: string) {
+  const { entries, owners } = await readHistory(storage, retention, now, true);
+  const ids = privateTab === undefined ? new Set(Object.values(parsePrivateConvs(owners)).flat()) : privateOwner(owners, privateTab);
+  const visible = (conv: string): boolean => privateTab === undefined ? !ids.has(conv) : ids.has(conv);
+  return { entries: entries.filter((e) => visible(e.conv ?? "")), visible };
 }
 
 /** Saves one entry, or several in one write (Branch). */
@@ -203,12 +220,21 @@ export async function appendHistory(
   entry: HistoryEntry | HistoryEntry[],
   /** An earlier answer the new one takes the place of ("Ask Claude" under Apple's answer). */
   replaces?: { conv: string; question: string; answer: string },
+  /** The original private tab, even if it closed before the answer finished. */
+  privateTab?: string,
 ): Promise<void> {
   const added = Array.isArray(entry) ? entry : [entry];
   if (retention === "off" || !added.length) return;
   const now = Math.max(...added.map((e) => e.at));
-  await withLock(HISTORY_KEY, async () => {
-    const got = await storage.get(HISTORY_KEY);
+  await withLock(HISTORY_KEY, async (assertHeld) => {
+    const got = await storage.get(privateTab === undefined ? HISTORY_KEY : [HISTORY_KEY, PRIVATE_CONVS_KEY]);
+    assertHeld();
+    // Closing the tab takes the same lock. An answer saved first is erased on
+    // close, and an answer arriving later cannot bring the conversation back.
+    if (privateTab !== undefined) {
+      const owned = privateOwner(got[PRIVATE_CONVS_KEY], privateTab);
+      if (added.some((e) => !e.conv || !owned.has(e.conv))) return;
+    }
     const old = parseHistory(got[HISTORY_KEY]);
     for (let i = old.length - 1; replaces && i >= 0; i--) {
       const e = old[i]!;
@@ -294,8 +320,11 @@ export async function loadConversation(
   retention: Retention,
   now: number,
   conv: string,
+  panel?: { privateTab?: string },
 ): Promise<HistoryEntry[]> {
-  const all = await loadHistory(storage, retention, now);
+  const all = panel
+    ? (await loadPanelHistory(storage, retention, now, panel.privateTab)).entries
+    : await loadHistory(storage, retention, now);
   return all.filter((e) => e.conv === conv);
 }
 
@@ -322,43 +351,67 @@ export async function loadRatings(storage: StorageArea): Promise<Record<string, 
 
 /** Sets or clears (null) a rating; the oldest go first past MAX_RATINGS. */
 export async function saveRating(storage: StorageArea, key: string, rating: Rating | null): Promise<void> {
-  const all = await loadRatings(storage);
-  delete all[key];
-  if (rating) all[key] = rating;
-  const kept = Object.fromEntries(Object.entries(all).slice(-MAX_RATINGS));
-  await storage.set({ [RATINGS_KEY]: kept });
-}
-
-/** Deletes one conversation's saved entries (the chats menu). */
-/** Returns the entries it removed, so the delete can be undone (restoreHistory). */
-export async function deleteConversation(storage: StorageArea, conv: string): Promise<unknown[]> {
-  return withLock(HISTORY_KEY, async () => {
-    const got = await storage.get(HISTORY_KEY);
-    const raw = got[HISTORY_KEY];
-    if (!Array.isArray(raw)) return [];
-    const mine = (e: unknown): boolean => (e as { conv?: unknown } | null)?.conv === conv;
-    await storage.set({ [HISTORY_KEY]: raw.filter((e: unknown) => !mine(e)) });
-    return raw.filter(mine);
+  await withLock(HISTORY_KEY, async (assertHeld) => {
+    const all = await loadRatings(storage);
+    assertHeld();
+    delete all[key];
+    if (rating) all[key] = rating;
+    const kept = Object.fromEntries(Object.entries(all).slice(-MAX_RATINGS));
+    await storage.set({ [RATINGS_KEY]: kept });
   });
 }
 
-/** What Undo needs after a delete or a clear: the saved entries and the answer ratings, as stored. */
-export async function historySnapshot(storage: StorageArea): Promise<{ entries: unknown[]; ratings: unknown }> {
-  const got = await storage.get([HISTORY_KEY, RATINGS_KEY]);
-  const raw = got[HISTORY_KEY];
-  return { entries: Array.isArray(raw) ? raw : [], ratings: got[RATINGS_KEY] };
+/** Kept in the panel only while Undo is offered. Never written to storage. */
+interface HistoryUndo {
+  entries: unknown[];
+  privateConvs: Record<string, string[]>;
+  ratings?: unknown;
 }
 
-/** Undo: puts removed entries back in time order, beside anything saved since. Ratings return only where none were saved since. */
-export async function restoreHistory(storage: StorageArea, entries: unknown[], ratings?: unknown): Promise<void> {
-  await withLock(HISTORY_KEY, async () => {
-    const got = await storage.get([HISTORY_KEY, RATINGS_KEY]);
+/** Capture the conversation's private ownership in the same read as the entries. */
+export async function deleteConversation(storage: StorageArea, conv: string): Promise<HistoryUndo> {
+  return withLock(HISTORY_KEY, async (assertHeld) => {
+    const got = await storage.get([HISTORY_KEY, PRIVATE_CONVS_KEY]);
+    assertHeld();
+    const privateConvs = parsePrivateConvs(got[PRIVATE_CONVS_KEY]);
+    const raw = got[HISTORY_KEY];
+    if (!Array.isArray(raw)) return { entries: [], privateConvs };
+    const mine = (e: unknown): boolean => (e as { conv?: unknown } | null)?.conv === conv;
+    await storage.set({ [HISTORY_KEY]: raw.filter((e: unknown) => !mine(e)) });
+    return { entries: raw.filter(mine), privateConvs };
+  });
+}
+
+/** A closed private tab must stay forgotten even if its history was in a pending Undo. */
+export async function restoreHistory(storage: StorageArea, undo: HistoryUndo): Promise<number> {
+  return withLock(HISTORY_KEY, async (assertHeld) => {
+    const got = await storage.get([HISTORY_KEY, RATINGS_KEY, PRIVATE_CONVS_KEY]);
+    assertHeld();
+    const active = parsePrivateConvs(got[PRIVATE_CONVS_KEY]);
+    const forgotten = new Set<string>();
+    for (const [tab, ids] of Object.entries(undo.privateConvs)) {
+      const live = new Set(active[tab]);
+      for (const id of ids) if (!live.has(id)) forgotten.add(id);
+    }
+    const entries = undo.entries.filter((e) => !forgotten.has((e as { conv?: string } | null)?.conv ?? ""));
+    if (!entries.length) return 0;
     const now = Array.isArray(got[HISTORY_KEY]) ? (got[HISTORY_KEY] as unknown[]) : [];
+    const ratings = undo.ratings && typeof undo.ratings === "object" ? { ...undo.ratings } as Record<string, unknown> : undefined;
+    if (ratings && forgotten.size) {
+      // A regular chat may contain an identical answer, with the same rating key.
+      const kept = new Set(parseHistory([...entries, ...now]).map((e) => ratingKey(e.question, e.answer)));
+      for (const e of parseHistory(undo.entries)) {
+        if (!e.conv || !forgotten.has(e.conv)) continue;
+        const key = ratingKey(e.question, e.answer);
+        if (!kept.has(key)) delete ratings[key];
+      }
+    }
     const at = (e: unknown): number => Number((e as { at?: unknown } | null)?.at) || 0;
     await storage.set({
       [HISTORY_KEY]: [...entries, ...now].sort((a, b) => at(a) - at(b)),
       ...(ratings !== undefined && !Object.keys((got[RATINGS_KEY] as object | undefined) ?? {}).length ? { [RATINGS_KEY]: ratings } : {}),
     });
+    return entries.length;
   });
 }
 
@@ -378,11 +431,23 @@ export function siteOf(url: string | undefined): string | undefined {
  * the keys rather than writing empty values (owner bug 2026-10-19: in Safari
  * the button showed nothing at all, so the write never finished).
  */
-export async function clearHistory(storage: StorageArea): Promise<void> {
-  // Under the lock, so a save that already read the old list cannot write it back after this.
-  await withLock(HISTORY_KEY, async () => {
+export async function clearHistory(storage: StorageArea, signal?: AbortSignal): Promise<HistoryUndo> {
+  // A save must land either in the Undo snapshot or after the clear, never in between.
+  return withLock(HISTORY_KEY, async (assertHeld) => {
+    if (signal?.aborted) throw new Error("Clear timed out");
+    // A failed backup should still allow the user to clear their data.
+    const got: Record<string, unknown> = await storage.get([HISTORY_KEY, RATINGS_KEY, PRIVATE_CONVS_KEY]).catch(() => ({}));
+    assertHeld();
+    if (signal?.aborted) throw new Error("Clear timed out");
+    const raw = got[HISTORY_KEY];
     if (storage.remove) await storage.remove([HISTORY_KEY, RATINGS_KEY]);
     else await storage.set({ [HISTORY_KEY]: [], [RATINGS_KEY]: {} });
+    try {
+      return { entries: Array.isArray(raw) ? raw : [], ratings: got[RATINGS_KEY], privateConvs: parsePrivateConvs(got[PRIVATE_CONVS_KEY]) };
+    } catch {
+      // Clear still succeeded. Never offer to restore entries of unknown ownership.
+      return { entries: [], privateConvs: {} };
+    }
   });
 }
 
@@ -409,8 +474,9 @@ export function summarizeShared(entries: HistoryEntry[]): SharedSummary[] {
 
 /** Forgets what was shared in one conversation (all of them when `conv` is undefined); the messages stay. */
 export async function clearShared(storage: StorageArea, conv?: string): Promise<void> {
-  await withLock(HISTORY_KEY, async () => {
+  await withLock(HISTORY_KEY, async (assertHeld) => {
     const got = await storage.get(HISTORY_KEY);
+    assertHeld();
     const all = parseHistory(got[HISTORY_KEY]);
     const next = all.map((e) => {
       if (!e.shared || (conv !== undefined && (e.conv ?? "") !== conv)) return e;

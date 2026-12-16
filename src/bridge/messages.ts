@@ -150,6 +150,8 @@ export const REQUESTS = {
       object: {
         message_id: "string",
         conv: "string",
+        /** Local history ownership only. Never sent to a model. */
+        private_tab: "string",
         provider: { enum: ["anthropic", "openai"] },
         model: "string",
         effort: { enum: EFFORTS },
@@ -188,7 +190,7 @@ export const REQUESTS = {
         /** Images pasted into the ask box, already scaled and re-encoded (src/chat/images.ts). */
         images: { array: { object: { mediaType: { enum: ["image/jpeg", "image/png"] }, data: "string", width: "number", height: "number" } } },
       },
-      optional: ["effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
+      optional: ["private_tab", "effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
     },
   },
   "chat.stop": { senders: ["panel"], payload: { object: { message_id: "string" } } },
@@ -240,13 +242,14 @@ export const REQUESTS = {
       object: {
         tab_id: "number",
         goal: "string",
+        incognito: "boolean",
         /** Conversation the outcome is saved to. */
         conv: "string",
         /** "chat": requested by the Scout server mid-answer (run_task); "panel": the user's Scout mode. */
         source: { enum: ["panel", "chat"] },
         workflow: { object: { id: "string", revision: "string", start: "number", values: { array: "string" }, checkpointAt: "number" }, optional: ["checkpointAt"] },
       },
-      optional: ["conv", "source", "workflow"],
+      optional: ["incognito", "conv", "source", "workflow"],
     },
   },
   /** Stop. From the panel, or from the overlay's pill in the task's own tab. */
@@ -270,6 +273,7 @@ export const REQUESTS = {
         tab_id: "number",
         /** The window background tabs open in (the browser fallback). */
         window_id: "number",
+        incognito: "boolean",
         provider: { enum: ["anthropic", "openai"] },
         model: "string",
         effort: { enum: EFFORTS },
@@ -280,7 +284,7 @@ export const REQUESTS = {
         /** Host of the store, saved to title the chat in the chats menu. */
         site: "string",
       },
-      optional: ["window_id", "effort", "conv", "phone", "site"],
+      optional: ["window_id", "incognito", "effort", "conv", "phone", "site"],
     },
   },
   "coupons.stop": { senders: ["panel"], payload: { object: { tab_id: "number" } } },

@@ -10,13 +10,24 @@ export const LOCK_MAX_MS = 10_000;
 
 const chains = new Map<string, Promise<unknown>>();
 
-export function withLock<T>(name: string, fn: () => Promise<T>, maxMs = LOCK_MAX_MS): Promise<T> {
+// A timeout releases the lock, but cannot stop a browser read already in flight.
+// Call assertHeld after a delayed read, before writing its result back.
+export function withLock<T>(name: string, fn: (assertHeld: () => void) => Promise<T>, maxMs = LOCK_MAX_MS): Promise<T> {
   const bounded = (): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let held = true;
+    const timeout = () => new Error("storage lock timed out: " + name);
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("storage lock timed out: " + name)), maxMs);
+      timer = setTimeout(() => {
+        held = false;
+        reject(timeout());
+      }, maxMs);
     });
-    return Promise.race([fn(), late]).finally(() => clearTimeout(timer));
+    const assertHeld = (): void => { if (!held) throw timeout(); };
+    return Promise.race([fn(assertHeld), late]).finally(() => {
+      held = false;
+      clearTimeout(timer);
+    });
   };
   const locks = (globalThis as { navigator?: { locks?: Locks } }).navigator?.locks;
   if (locks?.request) return locks.request("scout:" + name, bounded);

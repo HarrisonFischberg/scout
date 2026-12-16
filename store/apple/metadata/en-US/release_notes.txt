@@ -1,6 +1,3 @@
-Scout opens faster and keeps your place as long answers arrive. Scroll back to read, then tap Jump to latest when you want to catch up.
+Scout now keeps private drafts and conversations separate from regular tabs, even when Safari reuses a tab. Private coupon searches no longer affect suggestions in regular tabs.
 
-• Find the actions that fit the page, including coupon searches and video summaries, just above the text box.
-• Drag the Safari side tab more smoothly on iPhone and keep the Send button in reach while typing longer messages.
-• Open straight to chat on iPhone when you’ve chosen that setting.
-• Enjoy clearer controls in dark mode and fewer animations with Reduce Motion enabled.
+Late replies and Undo now work more reliably when you switch conversations.
