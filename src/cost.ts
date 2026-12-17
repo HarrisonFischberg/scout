@@ -40,7 +40,7 @@ export const PRICES: Record<string, ModelPrice> = {
 const WEB_SEARCH_USD = 10 / 1000;
 
 /** The price row for a model ID; dated snapshot IDs (…-20251001) use their model's row. */
-function priceFor(model: string): ModelPrice | undefined {
+export function priceFor(model: string): ModelPrice | undefined {
   return PRICES[model] ?? PRICES[model.replace(/-\d{8}$/, "")];
 }
 
@@ -54,7 +54,7 @@ export function estimateCostUsd(model: string, usage: Usage): number | null {
   );
 }
 
-function formatUsd(usd: number): string {
+export function formatUsd(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd < 0.0001) return "<$0.0001";
   return "$" + usd.toFixed(usd < 1 ? 4 : 2);

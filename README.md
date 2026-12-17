@@ -67,8 +67,12 @@ on Chrome and Firefox. There is no Scout server.
   Write one goal per line and use `{{topic}}` for inputs. Type `/name` and
   press Enter to find a saved workflow. Review the expanded steps and the
   current tab, then choose Run workflow. Each run can last 5, 15, 30 or 60
-  minutes, with up to 12 steps. Provider charges apply. Scout checks the
-  400,000-token run budget between model turns, so the last turn can exceed it.
+  minutes, with up to 12 steps. Provider charges apply. All steps in a run
+  share the limit under **Settings → Scout spending** ($1 by default).
+  Each new task, scheduled run or manual resume starts a fresh allowance.
+  Scout estimates the next request before sending it and uses provider
+  token counts when available. Actual charges can differ. For models
+  without known prices, enter the provider’s rates per million tokens.
   The popup can close while Safari and the tab stay open. Open Workflows on
   another regular web tab to find or stop a run. Approvals expire after two
   minutes. Pause after a step to review progress. A checkpoint remembers

@@ -6,7 +6,7 @@ import type { Target, TaskAction } from "./actions/vocabulary";
 
 export type ContentRequest =
   // Coupon runs ask for more of the page (order summaries sit late in it); the content script caps both.
-  | { type: "scout:snapshot"; maxElements?: number; maxTextChars?: number; couponScope?: boolean }
+  | { type: "scout:snapshot"; maxElements?: number; maxTextChars?: number; couponScope?: boolean; taskScope?: boolean }
   // `show`: coupon runs draw a pointer that moves to, presses and types into the element.
   // `aboveSheet`: iPhone, where the panel's sheet covers the bottom half; the element goes to the top part.
   | { type: "scout:act"; action: Action; show?: boolean; aboveSheet?: boolean }

@@ -221,3 +221,38 @@ test("Settings has no Activity section", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Permissions" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Activity" })).toHaveCount(0);
 });
+
+test("mobile Scout limit persists and custom rates follow the selected model", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await openPopup(page, "ios");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const limit = page.getByLabel("Limit per task (USD)");
+  const status = page.locator("#task-spending-status");
+  const input = page.getByLabel("Input (USD)");
+  const output = page.getByLabel("Output (USD)");
+  await expect(limit).toHaveValue("1");
+  await expect(input).toBeHidden();
+  await limit.fill("0,45");
+  await limit.blur();
+  await expect(status).toHaveText("Task limit saved.");
+  await limit.fill("0");
+  await limit.blur();
+  await expect(status).toContainText("Previous values still apply.");
+  await expect(limit).toHaveValue("0.45");
+  const model = page.getByLabel("Model", { exact: true });
+  await model.selectOption({ label: "Other model ID…" });
+  const id = page.getByLabel("Model ID");
+  await id.fill("custom-test");
+  await id.blur();
+  await expect(limit).toHaveValue("0.45");
+  await input.fill("0.75");
+  await output.fill("4");
+  await output.blur();
+  await expect(status).toHaveText("Model prices updated.");
+  await model.selectOption("claude-sonnet-5-5");
+  await expect(input).toBeHidden();
+  await model.selectOption("custom-test");
+  await expect(input).toHaveValue("0.75");
+  await expect(output).toHaveValue("4");
+  expect(await page.locator("#task-rates").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+});

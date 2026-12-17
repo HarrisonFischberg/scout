@@ -70,6 +70,7 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
   return {
     id: "anthropic",
     async *stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      const force = req.requireTool && req.tools?.length && !req.webSearch && !req.webFetch;
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         name: t.name,
         description: t.description,
@@ -105,6 +106,7 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
           system: req.system,
           messages,
           tools: tools.length ? tools : undefined,
+          tool_choice: force ? { type: "any", disable_parallel_tool_use: true } : undefined,
           output_config: req.effort ? { effort: req.effort } : undefined,
           container: paused.length ? container : undefined,
         };
@@ -129,7 +131,15 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
           if (err instanceof ProviderError) throw err;
           throw new ProviderError("anthropic", "network");
         }
-        if (!res.ok) throw errorFromStatus("anthropic", res, await errorDetail(res));
+        if (!res.ok) {
+          const detail = await errorDetail(res);
+          // Some models reject forced calls. Retry once with automatic selection
+          // only on a parameter rejection, before receiving any stream events.
+          if (round === 0 && force && res.status === 400 && !req.signal?.aborted && /tool[ _-]?choice|parallel[ _-]?tool|forced tool/i.test(detail ?? "")) {
+            return yield* createAnthropic(cfg).stream({ ...req, requireTool: false });
+          }
+          throw errorFromStatus("anthropic", res, detail);
+        }
         if (!res.body) throw new ProviderError("anthropic", "stream_error");
 
         const blocks = new Map<number, Block>();
@@ -278,7 +288,7 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         }
         outputTokens += respOut;
         webSearches += respSearches;
-        if (stop !== "pause_turn" || round >= MAX_RESUMES || req.signal?.aborted) {
+        if (req.requireTool || stop !== "pause_turn" || round >= MAX_RESUMES || req.signal?.aborted) {
           if (stop) yield { type: "stop", reason: stop };
           break;
         }

@@ -8,6 +8,8 @@
 import { runTask, type ConfirmDecision, type ConfirmRequest, type OverlayCommand, type OverlayState, type TaskEvent, type TaskLogStatus, type TaskStatus } from "../agent/task";
 import { change, expand, library, type WorkflowRun } from "../workflows/library";
 import { runWorkflow, type Plan } from "../workflows/runner";
+import { TaskSpending } from "../agent/spending";
+import { loadTaskSpending } from "../settings/spending";
 import { AgentControl } from "../agent/control";
 import { BridgeError, envelope, type MessageSender } from "../bridge/messages";
 import type { PortLike } from "../bridge/port";
@@ -54,6 +56,7 @@ export interface TaskHostDeps {
 }
 
 export interface PendingPrompt {
+  confirmationKind: SensitiveKind;
   prompt_id: string;
   what: string;
   site: string;
@@ -64,6 +67,7 @@ export interface PendingPrompt {
 }
 
 export interface TaskView {
+  conv?: string;
   startedAt: number;
   workflowId?: string;
   pauseAfterStep?: boolean;
@@ -143,7 +147,7 @@ export class TaskHost {
   }
 
   /** Starts a task on a tab. Throws BridgeError when the gate refuses. */
-  async start(p: { tab_id: number; goal: string; incognito?: boolean; conv?: string; source?: "panel" | "chat"; workflow?: WorkflowRun }, scheduledUrl?: string): Promise<{ task_id: string }> {
+  async start(p: { tab_id: number; goal: string; previousGoals?: string[]; incognito?: boolean; conv?: string; source?: "panel" | "chat"; workflow?: WorkflowRun }, scheduledUrl?: string): Promise<{ task_id: string }> {
     const goal = p.goal.trim();
     if (!goal) throw new BridgeError("schema-error", "goal is empty");
     if (this.running(p.tab_id)) throw new BridgeError("blocked-by-user", "A task is already running on this tab. Stop it first.");
@@ -160,6 +164,8 @@ export class TaskHost {
     // Fails here (no consent, no key) before anything is shown on the page.
     const provider = await this.deps.provider(settings.provider, settings.model);
 
+    const limits = await loadTaskSpending(this.deps.storage, settings.provider, settings.model);
+    const spending = new TaskSpending(settings.model, limits.maxUsd, limits.price);
     let plan: Plan | undefined;
     if (p.workflow) {
       if (p.source !== "panel" || tab.incognito || !this.deps.storage) throw new BridgeError("blocked-by-user", "Open Workflows in a regular Safari tab.");
@@ -192,6 +198,7 @@ export class TaskHost {
       task_id,
       tab_id: tabId,
       startedAt: this.deps.now(),
+      ...(p.conv ? { conv: p.conv } : {}),
       ...(plan ? { workflowId: plan.workflow.id, pauseAfterStep: plan.workflow.review } : {}),
       goal,
       source: p.source ?? "panel",
@@ -227,13 +234,13 @@ export class TaskHost {
       } else {
         record.done = { status: e.status, summary: e.summary, usage: e.usage };
         record.state = "running";
-        this.emit(record, { kind: "done", status: e.status, summary: e.summary, input_tokens: e.usage.inputTokens, output_tokens: e.usage.outputTokens });
+        this.emit(record, { kind: "done", status: e.status, summary: e.summary, input_tokens: e.usage.inputTokens, output_tokens: e.usage.outputTokens, ...(e.usage.estimatedUsd !== undefined ? { estimatedUsd: e.usage.estimatedUsd } : {}) });
       }
     };
     const confirm = (req: ConfirmRequest): Promise<ConfirmDecision> =>
       new Promise((resolveDecision) => {
         if (control.isStopped) return resolveDecision("deny");
-        const prompt: PendingPrompt = { prompt_id: task_id + "." + (record.log.length + 1), what: req.what, site: req.site, reason: req.reason, preapproved: req.preapproved, always: !ASK_EVERY_TIME.includes(req.kind) };
+        const prompt: PendingPrompt = { confirmationKind: req.kind, prompt_id: task_id + "." + (record.log.length + 1), what: req.what, site: req.site, reason: req.reason, preapproved: req.preapproved, always: !ASK_EVERY_TIME.includes(req.kind) };
         // Unanswered for two minutes (panel closed, user away): denied, so the task cannot hang.
         const timer = this.set(() => {
           if (record.pending?.prompt === prompt) this.decide({ task_id, prompt_id: prompt.prompt_id, decision: "deny" });
@@ -244,22 +251,24 @@ export class TaskHost {
         };
         record.pending = { prompt, resolve };
         record.prompt = prompt;
-        this.emit(record, { kind: "confirm", prompt_id: prompt.prompt_id, what: prompt.what, site: prompt.site, reason: prompt.reason, preapproved: prompt.preapproved, always: prompt.always });
+        this.emit(record, { kind: "confirm", ...prompt });
         // Safari closes the popover when the user clicks the page; bring it back for the question.
         if (!this.watchers.get(tabId)?.size) void deps.openPanel().catch(() => undefined);
       });
 
     control.signal.addEventListener("abort", () => record.pending?.resolve("deny"), { once: true });
-    const execute = (step: string, previous = "", remaining = 200_000) => runTask({
+    const execute = (step: string, previous = "") => runTask({
       provider,
       model: settings.model,
       ...(settings.effort ? { effort: settings.effort } : {}),
       goal: step,
-      ...(plan ? { workflow: { previous }, budget: { maxTokens: Math.min(200_000, remaining) } } : {}),
+      ...(!plan && p.source === "panel" && p.conv && p.previousGoals ? { previousGoals: p.previousGoals } : {}),
+      spending,
+      ...(plan ? { workflow: { previous } } : {}),
       source: record.source,
       control,
       page: {
-        snapshot: async () => (await deps.content(tabId, { type: "scout:snapshot" })) as never,
+        snapshot: async () => (await deps.content(tabId, { type: "scout:snapshot", taskScope: true })) as never,
         probe: async (target) => (await deps.content(tabId, { type: "scout:task-probe", target })) as never,
         act: async (action) => (await deps.content(tabId, { type: "scout:task-act", action })) as never,
         overlay: async (cmd) => void (await deps.overlay(tabId, overlayReq(cmd))),

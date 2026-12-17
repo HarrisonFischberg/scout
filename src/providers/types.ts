@@ -35,11 +35,23 @@ export function textOf(content: string | ContentPart[]): string {
   return typeof content === "string" ? content : content.map((p) => (p.type === "text" ? p.text : "")).join("");
 }
 
+/**
+ * A model may imitate a transcript instead of calling a tool. Keep only
+ * progress text before the first marker, even for incomplete or nested JSON.
+ * Text from a page can be echoed here, so never parse it into actions.
+ */
+export function stripToolMarkup(text: string): string | undefined {
+  const index = text.search(/\[\s*tool\s+(?:act|finish)\b/i);
+  return index < 0 ? undefined : text.slice(0, index).trim();
+}
+
 export interface ChatRequest {
   model: string;
   system?: string;
   messages: ChatMessage[];
   tools?: ToolSpec[];
+  /** Ask for one native call per agent turn where supported. */
+  requireTool?: boolean;
   maxTokens: number;
   /** Omitted: the model's default effort. */
   effort?: Effort;
@@ -55,6 +67,8 @@ export interface ChatRequest {
 }
 
 export interface Usage {
+  /** Estimated Scout charges summed per model request, including any custom rate. */
+  estimatedUsd?: number;
   inputTokens: number;
   outputTokens: number;
   /** Server-side web searches, billed per search (Anthropic). Absent when none ran. */

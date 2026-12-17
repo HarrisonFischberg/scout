@@ -160,6 +160,7 @@
         border: 0; background: transparent; color: var(--text-muted); text-decoration: underline;
       }
       .card { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); }
+      #confirm-reason { max-height: 25vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-line; }
       .card h2 { font-size: 14px; margin: 0 0 4px; }
       .card ol { margin: 6px 0; padding-left: 20px; font-size: 14px; }
       .hint { color: var(--text-muted); font-size: 13px; margin: 0; }
@@ -396,6 +397,9 @@
       #settings-view input[type="text"], #settings-view input[type="password"], #settings-view select, #settings-view textarea {
         padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border-control); background: var(--bg-surface);
       }
+      #task-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      #task-rates input, #task-rates label { min-width: 0; }
+      #task-price-help { overflow-wrap: anywhere; }
       #site-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; font-size: 14px; }
       #site-list li { margin: 4px 0; }
       #consent-list { margin: 0; padding-left: 18px; font-size: 14px; }
@@ -1308,6 +1312,24 @@
           </div>
           <p id="effort-help" class="hint"></p>
           <div class="row"><button id="models-refresh" class="btn" type="button">Refresh model list</button></div>
+        </section>
+
+        <section aria-labelledby="task-spending-title">
+          <h3 id="task-spending-title">Scout spending</h3>
+          <label class="field">Limit per task (USD)
+            <input id="task-limit" type="text" inputmode="decimal" autocomplete="off" aria-describedby="task-limit-help" disabled />
+          </label>
+          <p id="task-limit-help" class="hint">Applies to new Scout tasks. Scout checks the estimated cost before each model request. Your provider’s final charge may differ.</p>
+          <p id="task-price-help" class="hint"></p>
+          <div id="task-rates" hidden>
+            <label class="field">Input (USD)
+              <input id="task-input-price" type="text" inputmode="decimal" autocomplete="off" aria-describedby="task-price-help" />
+            </label>
+            <label class="field">Output (USD)
+              <input id="task-output-price" type="text" inputmode="decimal" autocomplete="off" aria-describedby="task-price-help" />
+            </label>
+          </div>
+          <p class="hint" id="task-spending-status" role="status"></p>
         </section>
 
         <section aria-labelledby="history-title">

@@ -30,6 +30,7 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
   return {
     id: "openai",
     async *stream(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      const force = req.requireTool && req.tools?.length && !req.webSearch && !req.webFetch;
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         type: "function",
         name: t.name,
@@ -44,6 +45,8 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         max_output_tokens: req.maxTokens,
         input: openaiInput(req.messages),
         tools: tools.length ? tools : undefined,
+        tool_choice: force ? "required" : undefined,
+        parallel_tool_calls: force ? false : undefined,
         reasoning: req.effort ? { effort: req.effort } : undefined,
         // The pages each search returned, so a code's page can be checked against them.
         include: req.webSearch ? ["web_search_call.action.sources"] : undefined,
@@ -64,7 +67,15 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         if (err instanceof ProviderError) throw err;
         throw new ProviderError("openai", "network");
       }
-      if (!res.ok) throw errorFromStatus("openai", res, await errorDetail(res));
+      if (!res.ok) {
+        const detail = await errorDetail(res);
+        // Some models reject forced calls. Retry once with automatic selection
+        // only on a parameter rejection, before receiving any stream events.
+        if (force && res.status === 400 && !req.signal?.aborted && /tool[ _-]?choice|parallel[ _-]?tool|forced tool/i.test(detail ?? "")) {
+          return yield* createOpenAI(cfg).stream({ ...req, requireTool: false });
+        }
+        throw errorFromStatus("openai", res, detail);
+      }
       if (!res.body) throw new ProviderError("openai", "stream_error");
 
       const calls = new Map<string, Call>();

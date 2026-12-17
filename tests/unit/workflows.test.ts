@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentControl } from "../../src/agent/control";
 import { expand, variables, valid, type Checkpoint, type Workflow } from "../../src/workflows/library";
-import { runWorkflow, WORKFLOW_TOKENS } from "../../src/workflows/runner";
+import { runWorkflow } from "../../src/workflows/runner";
 
 const template: Workflow = {
   id: "one", revision: "rev", name: "Review", steps: ["Read {{ item }}", "Compare {{item}} at {{store}}"], minutes: 5, review: false,
@@ -15,7 +15,7 @@ function harness() {
     control: new AgentControl(), now: () => Date.now(),
     checkpoint: async (c?: Checkpoint) => { checkpoints.push(c); },
     progress: vi.fn(),
-    execute: vi.fn(async (_goal: string, _previous: string, _remaining: number) => outcome),
+    execute: vi.fn(async (_goal: string, _previous: string) => outcome),
     checkpoints,
   };
 }
@@ -35,7 +35,7 @@ describe("workflow templates", () => {
     const h = harness();
     expect(await runWorkflow(plan, h)).toMatchObject({ status: "done", usage: { inputTokens: 14, outputTokens: 6 } });
     expect(h.checkpoints.map((c) => c && [c.index, c.phase])).toEqual([[0, "started"], [1, "ready"], [1, "started"], undefined]);
-    expect(h.execute.mock.calls[1]).toEqual(["Compare Book at Example", expect.stringContaining("Verified"), WORKFLOW_TOKENS - 10]);
+    expect(h.execute.mock.calls[1]).toEqual(["Compare Book at Example", expect.stringContaining("Verified")]);
   });
 
   it("does not execute when the checkpoint cannot be saved", async () => {
@@ -54,11 +54,11 @@ describe("workflow templates", () => {
     expect(h.execute.mock.calls.map((c) => c[0])).toEqual(plan.steps);
   });
 
-  it("enforces the total token budget across steps", async () => {
+  it("allows high cumulative usage when the shared spending limit permits it", async () => {
     const h = harness();
-    h.execute.mockResolvedValueOnce({ ...outcome, usage: { inputTokens: WORKFLOW_TOKENS, outputTokens: 1 } });
-    expect((await runWorkflow(plan, h)).status).toBe("token_budget");
-    expect(h.execute).toHaveBeenCalledTimes(1);
+    h.execute.mockResolvedValueOnce({ ...outcome, usage: { inputTokens: 400_000, outputTokens: 1 } });
+    expect((await runWorkflow(plan, h)).status).toBe("done");
+    expect(h.execute).toHaveBeenCalledTimes(2);
   });
 
   it("interrupts the in-flight step at the wall clock limit", async () => {

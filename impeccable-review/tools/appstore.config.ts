@@ -1,9 +1,21 @@
 import { defineConfig } from "@playwright/test";
-import { existsSync } from "node:fs";
-// The cloud sandbox keeps Chromium here; on a Mac, Playwright uses its own download.
-const CHROMIUM = "/opt/pw-browsers/chromium";
+
 export default defineConfig({
-  testDir: ".", testMatch: /appstore\.capture\.ts/, workers: 3, reporter: "list", timeout: 120_000,
-  use: { baseURL: "http://127.0.0.1:4317", launchOptions: existsSync(CHROMIUM) ? { executablePath: CHROMIUM } : {} },
-  webServer: [{ command: "node ../../scripts/serve-fixtures.mjs 4317", url: "http://127.0.0.1:4317/index.html", reuseExistingServer: true }],
+  testDir: ".",
+  testMatch: /appstore\.capture\.ts/,
+  fullyParallel: true,
+  workers: 4,
+  reporter: "list",
+  timeout: 100_000,
+  outputDir: "../../build/store-capture-tests",
+  use: {
+    browserName: "webkit",
+    actionTimeout: 5000,
+    locale: "en-US",
+    colorScheme: "dark",
+    timezoneId: "America/Denver",
+    baseURL: "https://scout.example",
+    screenshot: "only-on-failure",
+    serviceWorkers: "block",
+  },
 });

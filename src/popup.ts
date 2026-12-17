@@ -15,7 +15,9 @@ import type { TabInfo } from "./chat/tabs";
 import { formatMoney } from "./coupons/money";
 import { originLabel } from "./coupons/candidates";
 import { couponStatusText, duration } from "./coupons/finder";
-import { formatCostLine } from "./cost";
+import { formatCostLine, formatUsd } from "./cost";
+import { scoutPriceFor } from "./agent/openai-prices";
+import { loadTaskSpending, saveTaskLimit, saveTaskPrice } from "./settings/spending";
 import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, DIAG_KEY, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
 import { createKeychain, nativeSend, type Provider } from "./keychain";
 import { BridgeError, envelope, newRequestId, request, type Envelope } from "./bridge/messages";
@@ -24,7 +26,7 @@ import type { ReadStatus, SharedTab } from "./context/gather";
 import { toolLabel } from "./panel/attach";
 import { IMAGES_NEED_KEY, describeImages, historyText, messageThumbs, questionFor, type PastedImage } from "./chat/images";
 import { cutAt, nextShown } from "./panel/typing";
-import { hostOf, loadPageAccess, screenshotDecision } from "./permissions/gate";
+import { hostOf, loadPageAccess, screenshotDecision, SENSITIVE_KINDS } from "./permissions/gate";
 import { workflowPicker, type ActiveWorkflows } from "./panel/workflows";
 import type { WorkflowRun } from "./workflows/library";
 import type { TaskView } from "./server/task-host";
@@ -2329,6 +2331,11 @@ async function main(): Promise<void> {
     t.stepsList.appendChild(logItem(e.text, e.status));
     const n = t.stepsList.childElementCount;
     t.stepsSummary.textContent = "Steps (" + n + ")";
+    if (e.status === "note" && e.text.startsWith("Link visits: ")) {
+      t.stage = e.text.slice("Link visits: ".length).replace(" complete.", " visits");
+      refreshHead();
+      return;
+    }
     if (e.status === "note" && /^Step [0-9]+ of [0-9]+$/.test(e.text)) {
       t.stage = e.text;
       t.group = null;
@@ -2373,8 +2380,25 @@ async function main(): Promise<void> {
     // Other notes ("Started: …") stay in the Steps list only.
   }
 
+  // Map known runner notes to fixed labels. Notes can contain goals, hosts,
+  // workflow inputs and browser errors, so never copy the note itself.
+  function noteCode(text: string): string {
+    if (text.startsWith("Started: ")) return "start";
+    if (text.startsWith("Overlay could not be shown")) return "overlay-failed";
+    if (text.startsWith("Waiting for the tab and page addresses to match.")) return "url-mismatch";
+    if (text.startsWith("The page changed.")) return "page-changed";
+    if (text.startsWith("Checking the page again because the model")) return "invalid-response";
+    if (text.startsWith("Checking for another route.")) return "alternate-route";
+    if (text.startsWith("Paused: ")) return "paused";
+    if (text.startsWith("Human check done.")) return "human-check-done";
+    if (text.startsWith("Link visits:")) return "link-visits";
+    if (text.startsWith("Link visit stopped:")) return "link-visit-stopped";
+    return "other";
+  }
+
   function appendTaskLog(text: string, statusOf: string): void {
     if (!task) return;
+    if (statusOf === "note") trace("step:note " + noteCode(text));
     const e = { text, status: statusOf };
     task.entries.push(e);
     renderEntry(task, e);
@@ -2424,21 +2448,23 @@ async function main(): Promise<void> {
 
   // A very fast run can finish before task.start returns. A sleeping Safari
   // worker can also disappear between two events. Reconcile with its snapshot.
-  async function syncWorkflow(t: TaskUi): Promise<void> {
+  async function syncTask(t: TaskUi): Promise<void> {
     if (task !== t || tab.id === undefined) return;
+    const prompt = t.promptId;
     const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3000 }).catch(() => null);
     if (!got || task !== t) return;
     const saved = got.task;
     if (!saved || saved.task_id !== t.id) {
-      t.resolve({ status: "error", summary: "Scout lost the running workflow. Review its checkpoint in Workflows before continuing.", usage: { inputTokens: 0, outputTokens: 0 } });
+      t.resolve({ status: "error", summary: t.workflow ? "Scout lost the running workflow. Review its checkpoint in Workflows before continuing." : "Scout lost connection to this task. Check the page before trying again.", usage: { inputTokens: 0, outputTokens: 0 } });
       return;
     }
     t.startedAt = saved.startedAt;
-    if (saved.done) return t.resolve(saved.done);
     if (saved.pauseAfterStep && t.pauseButton) t.pauseButton.hidden = true;
     if (saved.log.length > t.entries.length) {
       for (const item of saved.log.slice(t.entries.length)) appendTaskLog(item.text, item.status);
     }
+    if (saved.done) return t.resolve(saved.done);
+    if (prompt !== t.promptId) return; // A newer confirmation or decision arrived on the port.
     if (saved.prompt && saved.prompt.prompt_id !== t.promptId) showConfirm(saved.prompt);
     if (!saved.prompt && t.promptId) hideConfirm();
     setTaskState(saved.state);
@@ -2465,9 +2491,9 @@ async function main(): Promise<void> {
         } else pause.disabled = false;
       };
       t.node.append(pause);
-      void syncWorkflow(t);
-      t.poll = setInterval(() => void syncWorkflow(t), 5000);
     }
+    void syncTask(t);
+    t.poll = setInterval(() => void syncTask(t), 5000);
     syncComposer();
     plus.disabled = modelPill.disabled = true;
     for (const i of modeInputs) i.disabled = true;
@@ -2501,7 +2527,7 @@ async function main(): Promise<void> {
     refreshHead();
   }
 
-  function showConfirm(p: { prompt_id: string; what: string; site: string; reason: string; preapproved: boolean; always?: boolean }): void {
+  function showConfirm(p: { confirmationKind?: unknown; prompt_id: string; what: string; site: string; reason: string; preapproved: boolean; always?: boolean }): void {
     if (!task) return;
     task.promptId = p.prompt_id;
     confirmWhat.textContent = p.what + (p.site ? " on " + p.site : "");
@@ -2512,7 +2538,8 @@ async function main(): Promise<void> {
     status.textContent = "Waiting for your answer.";
     scrollToEnd();
     confirmDeny.focus();
-    trace("confirm:asked");
+    const kind = SENSITIVE_KINDS.find(k => k === p.confirmationKind);
+    trace("confirm:asked " + (kind ?? "unknown"));
   }
 
   function hideConfirm(): void {
@@ -2540,6 +2567,10 @@ async function main(): Promise<void> {
     }
   });
 
+  function taskCostLine(model: string, usage: Usage): string {
+    return usage.estimatedUsd === undefined ? formatCostLine(model, usage) : "Estimated cost: " + formatUsd(usage.estimatedUsd);
+  }
+
   function onTaskEvent(p: Record<string, unknown>): void {
     const id = p.task_id as string;
     if (p.kind === "started" && p.scheduled && !task && !activeChat && !couponRun) {
@@ -2552,13 +2583,8 @@ async function main(): Promise<void> {
         const text = String(p.text ?? "");
         const logStatus = String(p.status ?? "note");
         appendTaskLog(text, logStatus);
-        // Diagnostics: the overlay's failure reason (app-generated, never page text).
-        if (text.startsWith("Overlay could not be shown")) trace("task:overlay-failed " + (/\(([^)]*)\)/.exec(text)?.[1] ?? ""));
-        // Each step Scout mode took. Step lines name the action and its target
-        // (never typed text, see describeAction); Scout's own remarks and the
-        // goal are left out, since they can quote the page or the question.
-        else if (logStatus === "say" || logStatus === "note") trace("step:" + logStatus);
-        else trace("step:" + logStatus + " " + text.replace(/\s+/g, " ").slice(0, 160));
+        if (logStatus === "say") trace("step:say");
+        else if (logStatus !== "note") trace("step:" + logStatus + " " + text.replace(/\s+/g, " ").slice(0, 160));
         break;
       }
       case "state": {
@@ -2568,10 +2594,11 @@ async function main(): Promise<void> {
         break;
       }
       case "confirm":
-        showConfirm({ prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
+        showConfirm({ confirmationKind: p.confirmationKind, prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
         break;
       case "done": {
         const usage: Usage = { inputTokens: Number(p.input_tokens ?? 0), outputTokens: Number(p.output_tokens ?? 0) };
+        if (typeof p.estimatedUsd === "number") usage.estimatedUsd = p.estimatedUsd;
         task.resolve({ status: String(p.status ?? "error"), summary: String(p.summary ?? ""), usage });
         break;
       }
@@ -2598,9 +2625,19 @@ async function main(): Promise<void> {
     // Watch this tab's events on the port now, in case the watch sent when the
     // port opened reached the worker before it was listening.
     watchTab();
+    // Keep the current request distinct from prior context. Only include the
+    // uninterrupted Scout exchange in this thread, never model replies or page text.
+    const previousGoals: string[] = [];
+    if (source === "panel" && !workflow) {
+      for (const { entry } of turns.slice(-4).reverse()) {
+        if (entry.kind !== "agent" || (entry.conv && entry.conv !== conv)) break;
+        previousGoals.unshift(entry.question.slice(0, 1000));
+      }
+      trace("task:request chars=" + goal.length + " previous=" + previousGoals.length);
+    }
     let started: { task_id: string };
     try {
-      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source, ...(tab.incognito ? { incognito: true } : {}), ...(workflow ? { workflow } : {}) }, { timeoutMs: 15_000 });
+      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source, ...(previousGoals.length ? { previousGoals } : {}), ...(tab.incognito ? { incognito: true } : {}), ...(workflow ? { workflow } : {}) }, { timeoutMs: 15_000 });
     } catch (err) {
       const msg = err instanceof BridgeError ? err.message : "Could not start the task. Reload the page and try again.";
       addMessage("error", msg);
@@ -2635,6 +2672,14 @@ async function main(): Promise<void> {
     if (version !== threadVersion || activeChat || couponRun || task) return;
     // No per-task question (owner decision 2026-10-17): sending the task starts it.
     startRun("agent", { mock: s.mock === true, provider: s.settings.provider, model: s.settings.model });
+    if (!tab.incognito) {
+      const run = current;
+      run.page(tab.url);
+      // A previous task may have navigated since this panel opened.
+      void activeTab().then((now) => {
+        if (now.id === tab.id && !now.incognito) run.page(now.url);
+      });
+    }
     addMessage("user", trimmed, { mode: "Scout mode" });
     if (!workflow || question.value.startsWith("/")) {
       question.value = "";
@@ -2642,10 +2687,13 @@ async function main(): Promise<void> {
     }
     const out = await startTask(trimmed, "panel", workflow);
     if (!out) return;
+    if (!workflow && version === threadVersion && out.status !== "stopped") {
+      turns.push({ entry: { at: Date.now(), question: trimmed, answer: out.summary, kind: "agent", conv } });
+    }
     // Stopped by the user: the trace already reads "Stopped", nothing more to show.
     if (out.status !== "stopped" || workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
     current.finish(out.status, out.summary, out.usage);
-    status.textContent = formatCostLine(s.settings.model, out.usage);
+    status.textContent = taskCostLine(s.settings.model, out.usage);
     if (!matchMedia("(pointer: coarse)").matches) question.focus();
   }
 
@@ -2676,7 +2724,8 @@ async function main(): Promise<void> {
     watchTab();
     const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3_000 }).catch(() => null);
     const t0 = got?.task;
-    if (!t0 || task || (scheduledId && t0.task_id !== scheduledId) || (t0.done && !scheduledId)) return;
+    if (!t0 || task || (t0.conv && t0.conv !== conv) || (scheduledId && t0.task_id !== scheduledId) || (t0.done && !scheduledId)) return;
+    const version = threadVersion;
     addMessage("user", t0.goal, { mode: "Scout mode" });
     let resolve: TaskUi["resolve"] = () => undefined;
     const finished = new Promise<{ status: string; summary: string; usage: Usage }>((r) => (resolve = r));
@@ -2688,8 +2737,11 @@ async function main(): Promise<void> {
     task = null;
     finishTrace(t, out.status);
     if (t0.source === "panel") {
+      if (!t.workflow && version === threadVersion && out.status !== "stopped") {
+        turns.push({ entry: { at: Date.now(), question: t0.goal, answer: out.summary, kind: "agent", conv } });
+      }
       if (out.status !== "stopped" || t.workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
-      status.textContent = formatCostLine(activeSettings().model, out.usage);
+      status.textContent = taskCostLine(activeSettings().model, out.usage);
     }
   }
 
@@ -3630,6 +3682,71 @@ async function main(): Promise<void> {
     keyInput.placeholder = has ? "Paste a new key to replace it" : p === "anthropic" ? "sk-ant-…" : "sk-…";
   }
 
+  // ---------- Scout task spending ----------
+  const limitInput = el<HTMLInputElement>("task-limit");
+  const inputPrice = el<HTMLInputElement>("task-input-price");
+  const outputPrice = el<HTMLInputElement>("task-output-price");
+  const priceHelp = el("task-price-help");
+  const rateFields = el("task-rates");
+  const spendStatus = el("task-spending-status");
+  let spendingView = 0;
+  let savedLimit = "";
+
+  async function renderSpending(): Promise<void> {
+    const view = ++spendingView;
+    const { provider, model } = settings;
+    spendStatus.textContent = priceHelp.textContent = "";
+    limitInput.disabled = true;
+    rateFields.hidden = true;
+    try {
+      if (!storage) throw new Error("no storage");
+      const { maxUsd, price } = await loadTaskSpending(storage, provider, model);
+      if (view !== spendingView) return;
+      limitInput.disabled = false;
+      savedLimit = String(maxUsd);
+      limitInput.value = savedLimit;
+      const builtIn = scoutPriceFor(model);
+      priceHelp.textContent = builtIn
+        ? "Base rates per million tokens for " + model + " · $" + builtIn.inputPerMTok + " input, $" + builtIn.outputPerMTok + " output."
+        : "Enter your provider’s prices per million tokens for " + model + " to enable Scout tasks.";
+      inputPrice.value = price ? String(price.inputPerMTok) : "";
+      outputPrice.value = price ? String(price.outputPerMTok) : "";
+      rateFields.hidden = !!builtIn;
+    } catch {
+      if (view === spendingView) spendStatus.textContent = "Could not load spending settings. Reopen Settings to retry.";
+    }
+  }
+
+  function amount(field: HTMLInputElement): number {
+    const value = field.value.trim();
+    return /^(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$/.test(value) ? Number(value.replace(",", ".")) : NaN;
+  }
+
+  async function updateSpending(limit: boolean): Promise<void> {
+    const view = spendingView;
+    try {
+      if (!storage) throw new Error("no storage");
+      if (limit) {
+        const amountUsd = amount(limitInput);
+        await saveTaskLimit(storage, amountUsd);
+        if (view === spendingView) savedLimit = String(amountUsd);
+      } else {
+        if (rateFields.hidden) return;
+        const clear = !inputPrice.value.trim() && !outputPrice.value.trim();
+        await saveTaskPrice(storage, settings.provider, settings.model, clear ? null : {
+          inputPerMTok: amount(inputPrice), outputPerMTok: amount(outputPrice),
+        });
+      }
+      if (view === spendingView) spendStatus.textContent = limit ? "Task limit saved." : "Model prices updated.";
+    } catch (error) {
+      if (view !== spendingView) return;
+      if (limit) limitInput.value = savedLimit;
+      spendStatus.textContent = error instanceof RangeError ? error.message + " Previous values still apply." : "Could not save spending settings.";
+    }
+  }
+  limitInput.addEventListener("change", () => void updateSpending(true));
+  for (const field of [inputPrice, outputPrice]) field.addEventListener("change", () => void updateSpending(false));
+
   // ---------- Model and effort dropdowns ----------
   const OTHER = "__other";
   let models: ModelInfo[] = [];
@@ -3690,7 +3807,9 @@ async function main(): Promise<void> {
   async function chooseModel(id: string): Promise<void> {
     const levels = modelInfo(id)?.efforts ?? [];
     const effort: EffortSetting = levels.includes(settings.effort as Effort) ? settings.effort : "default";
-    await persist({ ...settings, model: id, effort });
+    const saved = persist({ ...settings, model: id, effort });
+    void renderSpending();
+    await saved;
     renderEffort();
   }
 
@@ -3698,6 +3817,7 @@ async function main(): Promise<void> {
     for (const i of providerInputs) i.checked = i.value === settings.provider;
     syncSegmented(providerInputs);
     retentionSel.value = settings.retention;
+    void renderSpending();
     renderConsent();
     // Not awaited: Settings opens at once; the list fills in when it arrives.
     void refreshModels();
@@ -3876,6 +3996,9 @@ async function main(): Promise<void> {
       keyError.textContent = "";
       keyInput.removeAttribute("aria-invalid");
       const effort = effortForId(p, DEFAULT_MODEL[p], DEFAULT_EFFORT[p], knownModels[p]) ?? "default";
+      // Never save rates from the previous model under the new provider.
+      spendingView++;
+      rateFields.hidden = true;
       void persist({ ...settings, provider: p, model: DEFAULT_MODEL[p], effort }).then(refreshSettings);
     });
   }

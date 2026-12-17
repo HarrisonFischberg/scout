@@ -1,3 +1,1 @@
-Scout now keeps private drafts and conversations separate from regular tabs, even when Safari reuses a tab. Private coupon searches no longer affect suggestions in regular tabs.
-
-Late replies and Undo now work more reliably when you switch conversations.
+Scout now handles delayed responses from Safari more reliably. Stopping and restarting dictation no longer lets an earlier request interrupt the new one.
