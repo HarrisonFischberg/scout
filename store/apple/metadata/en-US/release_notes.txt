@@ -1,5 +1,1 @@
-Scout mode can follow longer paths through a site. It keeps track of what it’s tried and stops when it detects a loop.
-
-Ask Scout to open several links and come back after each one. Review the list once and watch the count as Scout goes.
-
-Set an estimated spending limit in Settings under Scout spending. Each task gets its own limit, and all steps in a workflow run share one limit. Actual provider charges may differ.
+Scout now handles delayed responses from Safari more reliably. Stopping and restarting dictation no longer lets an earlier request interrupt the new one.
