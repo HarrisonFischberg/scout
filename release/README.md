@@ -35,7 +35,7 @@ Examples: `./release.sh all` (check everything), `./release.sh ios --beta --live
 | `store/firefox/amo-metadata.json` | Firefox summary, description, category, license, reviewer notes | yes |
 
 The screenshots are rendered from `store/apple/art-source/`: the headlines are in `shots.json`,
-and the three commands are at the top of `render.mjs`. Check a new set with
+and the [gallery guide](../docs/app-store-listing.md) covers release capture and rendering. Check a new set with
 `npm run check:screenshots` (it accepts both iPhone sizes).
 
 For a version after 1.0, add `store/apple/metadata/en-US/release_notes.txt` and pass

@@ -75,6 +75,9 @@ describe("task action classifier", () => {
   const field = { name: "Search", role: "textbox", tag: "input", type: "search", inForm: true };
 
   it("confirms clicks on order, sign-in, send, delete, account, and download controls", () => {
+    for (const name of ["Buy additional credits", "Change subscription"]) {
+      expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name, role: "button" })).toMatchObject({ sensitive: true, kind: "payment" });
+    }
     expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, order)).toMatchObject({ sensitive: true, kind: "payment" });
     expect(classifyTaskAction({ type: "double_click", target: { x: 1, y: 2 } }, { name: "Sign in", role: "button" })).toMatchObject({ sensitive: true, kind: "login" });
     expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "Send", role: "button" })).toMatchObject({ sensitive: true, kind: "send" });

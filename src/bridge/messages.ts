@@ -2,6 +2,7 @@
 // background worker. One shared module: Parts 2 and 3 add their message types
 // to REQUESTS and EVENTS below. Every message is { type, request_id, payload }.
 // All checks run on the device; nothing relies on a server to enforce them.
+import { SENSITIVE_KINDS } from "../permissions/gate";
 import { EFFORTS } from "../providers/types";
 
 /** Name of the long-lived port the panel opens to the background worker. */
@@ -242,6 +243,7 @@ export const REQUESTS = {
       object: {
         tab_id: "number",
         goal: "string",
+        previousGoals: { array: "string" },
         incognito: "boolean",
         /** Conversation the outcome is saved to. */
         conv: "string",
@@ -249,7 +251,7 @@ export const REQUESTS = {
         source: { enum: ["panel", "chat"] },
         workflow: { object: { id: "string", revision: "string", start: "number", values: { array: "string" }, checkpointAt: "number" }, optional: ["checkpointAt"] },
       },
-      optional: ["incognito", "conv", "source", "workflow"],
+      optional: ["incognito", "conv", "source", "workflow", "previousGoals"],
     },
   },
   /** Stop. From the panel, or from the overlay's pill in the task's own tab. */
@@ -394,6 +396,7 @@ export const WORKER_EVENTS = {
       text: "string",
       status: "string",
       prompt_id: "string",
+      confirmationKind: { enum: SENSITIVE_KINDS },
       what: "string",
       site: "string",
       reason: "string",
@@ -403,8 +406,9 @@ export const WORKER_EVENTS = {
       summary: "string",
       input_tokens: "number",
       output_tokens: "number",
+      estimatedUsd: "number",
     },
-    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens"],
+    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "confirmationKind", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens", "estimatedUsd"],
   },
 } as const satisfies Record<string, Schema>;
 

@@ -24,7 +24,7 @@ if (!g[FLAG]) {
   let refs = new Map<string, Element>();
   let pointer: Pointer | null = null;
 
-  const snapshot = (limits: { maxElements?: number; maxTextChars?: number; couponScope?: boolean } = {}): Snapshot => {
+  const snapshot = (limits: { maxElements?: number; maxTextChars?: number; couponScope?: boolean; taskScope?: boolean } = {}): Snapshot => {
     const nodeToEl = new Map<SnapNode, Element>();
     const root = fromElement(document.documentElement, nodeToEl);
     const next = new Map<string, Element>();
@@ -32,6 +32,7 @@ if (!g[FLAG]) {
       url: location.href,
       title: document.title,
       couponScope: limits.couponScope === true,
+      taskScope: limits.taskScope === true,
       // Larger only on request (coupon runs), never past these caps.
       ...(typeof limits.maxElements === "number" ? { maxElements: Math.min(Math.max(limits.maxElements, 1), 1000) } : {}),
       ...(typeof limits.maxTextChars === "number" ? { maxTextChars: Math.min(Math.max(limits.maxTextChars, 1), 120_000) } : {}),
@@ -42,6 +43,25 @@ if (!g[FLAG]) {
     });
     refs = next;
     // Part 3: coordinates from the server are scaled to this (spec 8.3).
+    if (limits.taskScope) {
+      snap.scroll = { x: window.scrollX, y: window.scrollY };
+      for (const control of snap.elements) {
+        if (control.redacted) continue;
+        const el = refs.get(control.ref);
+        // Resolve against the live document base. Never navigate a clipped
+        // snapshot label as though it were a complete link.
+        if (el instanceof HTMLAnchorElement) {
+          if (el.hasAttribute("download") || el.href.length > 2048 || !/^https?:$/.test(el.protocol)) delete control.href;
+          else control.href = el.href;
+        }
+        if (el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox")) control.selected = el.checked;
+        if (el instanceof HTMLSelectElement) {
+          const label = (option: HTMLOptionElement) => option.label.trim().slice(0, 80);
+          control.value = Array.from(el.selectedOptions).map(label).join(", ").slice(0, 200);
+          control.choices = Array.from(el.options).filter(o => !o.matches(":disabled")).slice(0, 40).map(label);
+        }
+      }
+    }
     snap.viewport = { width: window.innerWidth, height: window.innerHeight };
     return snap;
   };

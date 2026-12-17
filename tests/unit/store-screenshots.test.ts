@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDevice, imageInfo } from "../../scripts/check-store-screenshots.mjs";
+import { checkDevice, checkGallery, imageInfo } from "../../scripts/check-store-screenshots.mjs";
 
 const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
@@ -48,5 +48,11 @@ describe("App Store screenshot check", () => {
     expect(checkDevice("ipad", [])).toEqual(["ipad: 0 screenshots (1 to 10 allowed)"]);
     const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.png`, buf: png(1206, 2622, 2) }));
     expect(checkDevice("iphone", eleven)).toEqual(["iphone: 11 screenshots (1 to 10 allowed)"]);
+  });
+});
+
+describe("published App Store gallery", () => {
+  it("matches the scene list for both iPhone sizes, iPad, and Mac", () => {
+    expect(checkGallery("store/apple/screenshots")).toEqual([]);
   });
 });

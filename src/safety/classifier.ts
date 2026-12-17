@@ -44,7 +44,7 @@ const RULES: Array<{ kind: SensitiveKind; reason: string; test: RegExp }> = [
   {
     kind: "payment",
     reason: "This looks like it places an order or makes a payment.",
-    test: /\b(place\s+(your\s+)?order|buy\s+now|pay(\s+now)?|purchase|complete\s+(order|purchase)|confirm\s+(order|purchase|payment)|checkout|subscribe|add\s+payment|donate)\b/i,
+    test: /\b(place\s+(your\s+)?order|buy\s+(now|(?:more\s+|additional\s+)?credits)|(?:upgrade|switch|change)\s+(?:my\s+)?subscription|pay(\s+now)?|purchase|complete\s+(order|purchase)|confirm\s+(order|purchase|payment)|checkout|subscribe|add\s+payment|donate)\b/i,
   },
   {
     kind: "login",

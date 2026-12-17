@@ -1,196 +1,382 @@
-import { test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
 import { join, resolve } from "node:path";
 import { withWorker } from "../../tests/e2e/worker";
 
-// App Store panel captures (not part of the test suite). Release build, light,
-// each device's default look. OUT folder; files <dev>-<shot>.png.
-const ROOT = resolve(new URL(".", import.meta.url).pathname, "../..");
-const RES = join(ROOT, "apple/Extension/Resources");
-const OUT = resolve(process.env.OUT ?? join(ROOT, "build/appstore-panels"));
-const FONTS = join(ROOT, "impeccable-review/tools/fonts");
-const now = Date.now();
-const H = 3600_000;
-
-const SUMMARY = [
-  "Yosemite is quieter in autumn, and most of the park is still open.",
+// Exercise the release popup and background worker, with local fixture pages,
+// example conversations and a mock native bridge. Never send a real request,
+// change an account, or modify Scout's markup, stylesheet or typography.
+const root = resolve(new URL(".", import.meta.url).pathname, "../..");
+const out = resolve(process.env.OUT ?? join(root, "build/appstore-panels"));
+const devices = {
+  iphone: {
+    viewport: { width: 393, height: 664 },
+    screen: { width: 393, height: 852 },
+    isMobile: true,
+    hasTouch: true,
+  },
+  ipad: { viewport: { width: 400, height: 650 }, screen: { width: 1032, height: 1376 }, hasTouch: true },
+  mac: { viewport: { width: 400, height: 600 }, screen: { width: 1440, height: 900 } },
+};
+const model = "claude-sonnet-5-5";
+const scenes = {
+  find: {
+    url: "https://pine.example/account",
+    title: "My account",
+    text: "Account settings. Billing. Invoices. November 1. Paid.",
+  },
+  ask: {
+    url: "https://pine.example/ridge",
+    title: "Ridge rain shell",
+    text: "Unworn items with tags can be returned or exchanged within 30 days of delivery. Final sale excluded. Free exchanges. Returns by mail incur a $6 fee. In-store returns are free.",
+  },
+  summary: {
+    url: "https://trail.example/lake",
+    title: "Juniper Lake hiking guide",
+    text: "Juniper Lake is a 4-mile loop with 650 feet of climbing. Allow two hours. The trailhead lot fills up by 8 a.m. Take the east fork for views of the lake. The best picnic spot is on the north shore.",
+  },
+  coupons: { url: "https://pine.example/cart", title: "Your cart", text: "Cart. Ridge shell. Total $100." },
+  workflow: { url: "https://pine.example/store", title: "Pine", text: "Store. Jackets. Gear." },
+  tabs: {
+    url: "https://trail.example/juniper",
+    title: "Juniper Lake",
+    text: "A 4-mile loop. 650 ft of climbing. Two hours. Lake views.",
+  },
+  approve: {
+    url: "https://pine.example/tours",
+    title: "Guided walks",
+    text: "Sunrise hike. Saturday 8 am. 2 hikers. Send request.",
+  },
+};
+type Scene = keyof typeof scenes;
+const overview = [
+  "**Juniper Lake** is a two-hour loop with lake views and a gentle climb.",
   "",
-  "- After Labor Day the valley has fewer visitors, and weekday parking is easy.",
-  "- Tioga Road usually stays open until the first big snow, often in November.",
-  "- Campsites in the valley still need a reservation, even in October.",
-  "- The waterfalls run low by fall, but the black oaks and dogwoods turn gold and red.",
+  "| Distance | Climb | Time |",
+  "|---|---|---|",
+  "| 4 miles | 650 ft | 2 hours |",
   "",
-  "| Best for | Where |",
-  "|---|---|",
-  "| Fall color | Cook's Meadow |",
-  "| Sunrise | Tunnel View |",
-  "| Short hike | Mirror Lake loop (5 mi) |",
+  "- **Arrive before 8 a.m.** to get a parking spot.",
+  "- Follow the **east fork** for views across the lake.",
+  "- Take a **picnic break** on the north shore before heading back.",
 ].join("\n");
+const answers = [
+  "Yes. You have **30 days from delivery** to return it. Keep the tags on and try it on indoors. Final sale items are excluded.",
+  "Exchanges are **free**. Here’s how the options compare.\n\n| Option | Cost |\n|---|---|\n| Exchange for another size | Free |\n| Return in store | Free |\n| Return by mail | $6 |",
+];
 
-const ANSWER = [
-  "Yes, it's a fair price. This 3-pack of merino wool hiking socks is **$42.00**, about $14 a pair.",
-  "",
-  "- The socks are 71% merino and have a cushioned sole.",
-  "- Shipping is free over $50, and you have 60 days to return them.",
-  "- They have 4.7 stars from 1,284 reviews, and most reviews mention warmth and fit.",
-  "",
-  "| Store | Price |",
-  "|---|---:|",
-  "| Trail & Co | **$42.00** |",
-  "| Outdoor Depot | $47.99 |",
-].join("\n");
-
-function sse(text: string): string {
-  const ev = [
-    { type: "message_start", message: { usage: { input_tokens: 820, output_tokens: 1 } } },
-    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 120 } },
+function eventStream(blocks: Record<string, unknown>[], tool = false) {
+  const events = [
+    { type: "message_start", message: { usage: { input_tokens: 1650, output_tokens: 1 } } },
+    ...blocks.flatMap((b, index) => {
+      const { delta, ...content_block } = b;
+      return [
+        { type: "content_block_start", index, content_block },
+        ...(delta ? [{ type: "content_block_delta", index, delta }] : []),
+        { type: "content_block_stop", index },
+      ];
+    }),
+    {
+      type: "message_delta",
+      delta: { stop_reason: tool ? "tool_use" : "end_turn" },
+      usage: { output_tokens: 82 },
+    },
     { type: "message_stop" },
   ];
-  return ev.map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
+  return events.map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
 }
+const message = (text: string) => ({ type: "text", text: "", delta: { type: "text_delta", text } });
+const tool = (name: string, args: object, narration?: string) =>
+  eventStream(
+    [
+      ...(narration ? [message(narration)] : []),
+      {
+        type: "tool_use",
+        id: "t" + name,
+        name,
+        delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
+      },
+    ],
+    true,
+  );
+const clicks = (refs: string[], note: string) =>
+  tool("act", { actions: refs.map((ref) => ({ type: "click", target: { ref } })) }, note);
+const find = [
+  clicks(["e1", "e2"], "I’ll check your account settings for billing."),
+  clicks(["e3", "e4"], "I found your invoices. I’ll open the latest one."),
+  tool("finish", {
+    completed: true,
+    summary:
+      "Your **November invoice** is open and marked **Paid**. Select Download PDF to save it.\n\nTo get back here, go to **Account settings → Billing → Invoices**.",
+  }),
+];
+const codeSource = "https://pine.example/offers";
+const codes = ["HIKE10", "TRAIL20", "SPRING", "PACK15"];
+const codesReply = eventStream([
+  {
+    type: "web_search_tool_result",
+    content: [{ type: "web_search_result", url: codeSource, title: "Pine offers" }],
+  },
+  {
+    type: "web_fetch_tool_result",
+    content: {
+      type: "web_fetch_result",
+      url: codeSource,
+      content: {
+        type: "document",
+        source: {
+          type: "text",
+          media_type: "text/plain",
+          data: codes.map((c) => "Use code " + c + " at checkout").join("\n"),
+        },
+        title: "Pine offers",
+      },
+    },
+  },
+  message(codes.map((c) => c + " | " + codeSource + ' | "Use code ' + c + ' at checkout" | -').join("\n")),
+]);
 
-const DEVS = {
-  mac: { look: "glasshouse", ctx: { viewport: { width: 400, height: 640 }, deviceScaleFactor: 3 } },
-  ipad: { look: "glasshouse", ctx: { viewport: { width: 400, height: 640 }, deviceScaleFactor: 3, hasTouch: true } },
-  iphone: { look: "glasshouse", ctx: { viewport: { width: 393, height: 720 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } },
-} as const;
-
-async function open(page: Page, look: string, answer: string, pageData: { url: string; title: string }): Promise<void> {
-  const data: Record<string, unknown> = {
-    settings: { provider: "anthropic", model: "claude-haiku-5-5", retention: "30" },
-    aiConsent: { anthropic: { at: now - 72 * H, version: 2 }, openai: { at: now - 72 * H, version: 2 } },
-    look,
-  };
-  await page.addInitScript((l) => localStorage.setItem("scout.look", l), look);
+async function open(page: Page, scene: Scene, mac: boolean) {
+  const resources = resolve(
+    process.env[mac ? "SCOUT_MAC_RES" : "SCOUT_IOS_RES"] || join(root, "apple/Extension/Resources"),
+  );
   await page.addInitScript(
-    ({ data, pageData }) => {
+    ({ site, scene, mac, overview, model }) => {
+      const tab = { id: 1, windowId: 1, active: true, ...site };
+      const second = {
+        id: 2,
+        windowId: 1,
+        active: false,
+        url: "https://trail.example/cedar",
+        title: "Cedar Ridge",
+        text: "A 6-mile loop. 1200 ft of climbing. Three hours. Valley views.",
+      };
+      const apple = scene === "summary";
+      const data: Record<string, unknown> = {
+        settings: { provider: "anthropic", model, effort: "high", retention: "30" },
+        aiConsent: { anthropic: { at: Date.now(), version: 3 } },
+        modelMigration: "haiku-5-5-high",
+        look: "glasshouse",
+      };
       const g = globalThis as unknown as Record<string, unknown>;
-      const fake = { keys: { anthropic: "sk-ant-test-synthetic-0000" } as Record<string, string>, data };
+      const names =
+        scene === "coupons"
+          ? ["Coupon code", "Apply", "Place order"]
+          : scene === "approve"
+            ? ["Sunrise hike", "Saturday", "2 hikers", "Send request"]
+            : ["Account settings", "Billing", "Invoices", "November invoice"];
+      const elements = names.map((name, i) => ({
+        ref: "e" + (i + 1),
+        name,
+        x: 50,
+        y: 40 + i * 40,
+        ...(scene === "coupons" && !i
+          ? { role: "textbox", tag: "input", type: "text" }
+          : { role: "button", tag: "button" }),
+      }));
+      let total = 100,
+        code = "",
+        error = "";
+      const handler = (req: {
+        type: string;
+        target?: { ref?: string };
+        action?: { type: string; ref?: string; text?: string };
+      }) => {
+        if (req.type === "scout:snapshot")
+          return {
+            url: tab.url,
+            title: tab.title,
+            elements,
+            truncated: false,
+            viewport: { width: 400, height: 600 },
+            text: scene === "coupons" ? "Subtotal: $100.00\n" + error + "Total: $" + total.toFixed(2) : site.text,
+          };
+        if (req.type === "scout:task-probe") return elements.find((e) => e.ref === req.target?.ref);
+        const a = req.action;
+        if (a?.type === "type") {
+          code = a.text ?? "";
+          error = "";
+        }
+        if (a?.type === "click" && a.ref === "e2" && scene === "coupons") {
+          total = code === "TRAIL20" ? 80 : 100;
+          error = total === 100 ? "Invalid coupon code.\n" : "";
+        }
+        return { ok: true, action: a?.type, message: "ok" };
+      };
+      g.__safariScoutHandle = handler;
+      g.__safariScoutOverlay = () => true;
       g.browser = {
         runtime: {
-          sendMessage: async () => ({ ok: true }),
-          sendNativeMessage: async (_a: string, m: { type: string; account: string }) => (m.type === "keychain.get" && fake.keys[m.account] ? { ok: true, value: fake.keys[m.account] } : { ok: true }),
-          onMessage: { addListener() {} },
+          getPlatformInfo: async () => ({ os: mac ? "mac" : "ios" }),
+          sendNativeMessage: async (_app: string, m: { type: string; account: string }) => {
+            if (m.type === "policy.get") return { ok: true, blocked: [] };
+            if (m.type === "ai.apple.status") return { ok: true, available: apple };
+            if (m.type === "ai.apple.generate" && apple) return { ok: true, text: overview };
+            if (m.type === "keychain.get" && !apple && m.account === "anthropic")
+              return { ok: true, value: "sk-ant-synthetic-scout-capture" };
+            return { ok: true };
+          },
         },
-        tabs: { query: async () => [{ id: 1, url: pageData.url, title: pageData.title, active: true }], create: async (p: { url: string }) => ({ id: 3, url: p.url }) },
-        permissions: { request: async () => true, getAll: async () => ({ origins: ["https://trailco.test/*"] }), remove: async () => true },
-        scripting: { executeScript: async () => [{ result: { ...pageData, text: "Page text." } }] },
+        alarms: {
+          get: async () => undefined,
+          create: async () => {},
+          clear: async () => true,
+          onAlarm: { addListener() {} },
+        },
         storage: {
+          onChanged: { addListener() {} },
           local: {
-            get: async (k: string | string[] | null) => {
-              const list = k === null ? Object.keys(fake.data) : Array.isArray(k) ? k : [k];
-              return JSON.parse(JSON.stringify(Object.fromEntries(list.filter((x) => x in fake.data).map((x) => [x, fake.data[x]]))));
+            get: async (k: string | string[] | null) =>
+              JSON.parse(
+                JSON.stringify(
+                  Object.fromEntries(
+                    (k === null ? Object.keys(data) : [k].flat())
+                      .filter((key) => key in data)
+                      .map((key) => [key, data[key]]),
+                  ),
+                ),
+              ),
+            set: async (items: Record<string, unknown>) => {
+              Object.assign(data, JSON.parse(JSON.stringify(items)));
             },
-            set: async (items: Record<string, unknown>) => { Object.assign(fake.data, JSON.parse(JSON.stringify(items))); },
             remove: async () => {},
             clear: async () => {},
           },
-          onChanged: { addListener() {} },
+        },
+        tabs: {
+          query: async (q: { active?: boolean }) => (scene === "tabs" && !q.active ? [tab, second] : [tab]),
+          get: async (id: number) => (id === 2 ? second : tab),
+          sendMessage: async (_id: number, m: Parameters<typeof handler>[0]) => handler(m),
+        },
+        permissions: {
+          request: async () => true,
+          getAll: async () => ({ origins: [new URL(tab.url).origin + "/*"] }),
+          remove: async () => true,
+        },
+        scripting: {
+          executeScript: async (inj: {
+            target?: { tabId: number };
+            files?: string[];
+            func?: (...args: unknown[]) => unknown;
+            args?: unknown[];
+          }) => {
+            if (scene === "tabs") return [{ result: inj.target?.tabId === 2 ? second : tab }];
+            if (inj.files) return [];
+            if (inj.func && inj.args) return [{ result: await inj.func(...inj.args) }];
+            return [{ result: { ...site, meta: {} } }];
+          },
         },
       };
     },
-    { data, pageData },
+    { site: scenes[scene], scene, mac, overview, model },
   );
-  await page.route("**/popup.html*", async (r) => {
-    let html = await readFile(join(RES, "popup.html"), "utf8");
-    const faces = [400, 600, 700, 800, 900].map((w) => `@font-face{font-family:"SF Pro Rounded";font-weight:${w};src:url(/rf/nunito-latin-${w}-normal.woff2)}`).join("")
-      + `@font-face{font-family:"New York";src:local("Bitstream Charter")}@font-face{font-family:"SF Mono";font-weight:400;src:url(/rf/jetbrains-mono-latin-400-normal.woff2)}`;
-    html = html.replace("</head>", `<style>${faces}body{font-family:Inter,"SF Pro Text",-apple-system,system-ui,sans-serif!important}</style></head>`);
-    await r.fulfill({ body: html, contentType: "text/html" });
-  });
-  await page.route("**/popup.js", (r) => r.fulfill({ path: join(RES, "popup.js"), contentType: "text/javascript" }));
-  await page.route("**/icons/**", async (r) => {
-    const name = new URL(r.request().url()).pathname.split("/").pop()!;
-    try { await r.fulfill({ body: await readFile(join(RES, "icons", name)), contentType: "image/png" }); } catch { await r.fulfill({ status: 404 }); }
-  });
-  await page.route("**/rf/*", (r) => r.fulfill({ path: join(FONTS, new URL(r.request().url()).pathname.split("/").pop()!), contentType: "font/woff2" }));
-  await page.route("https://api.anthropic.com/v1/models**", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: [{ id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5" }] }) }));
-  await page.route("https://api.anthropic.com/v1/messages", (r) => r.fulfill({ status: 200, contentType: "text/event-stream", body: sse(answer) }));
+  let count = 0;
+  await page.route("**/*", (r) => r.abort());
   await withWorker(page);
-  await page.goto("http://127.0.0.1:4317/popup.html");
-  await page.waitForTimeout(400);
+  await page.route("https://scout.example/**", (r) => {
+    const path = new URL(r.request().url()).pathname.slice(1);
+    if (!/^(popup.html|popup.js|background.js|icons\/[\w-]+\.png)$/.test(path)) return r.abort();
+    return r.fulfill({ path: join(resources, path) });
+  });
+  await page.route("https://api.anthropic.com/v1/models**", (r) =>
+    r.fulfill({ json: { data: [{ id: model, display_name: "Claude Sonnet 5.5" }] } }),
+  );
+  await page.route("https://api.anthropic.com/v1/messages", (r) => {
+    const i = count++;
+    const body =
+      scene === "find"
+        ? find[i]
+        : scene === "approve"
+          ? clicks(["e1", "e2", "e3", "e4"], "I’ll select the sunrise hike for two.")
+          : scene === "tabs"
+            ? eventStream([
+                message(
+                  "**Juniper Lake** is the shorter hike, with 550 feet less climbing.\n\n| Trail | Distance | Time |\n|---|---|---|\n| Juniper Lake [1] | 4 miles | 2 hours |\n| Cedar Ridge [2] | 6 miles | 3 hours |\n\nPick **Cedar Ridge** for valley views if you have an extra hour.",
+                ),
+              ])
+            : scene === "coupons"
+              ? codesReply
+              : eventStream([message(answers[i] ?? "")]);
+    return r.fulfill({ contentType: "text/event-stream", body });
+  });
+  await page.goto("/popup.html");
+  await expect(page.locator("#question")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-look", "glasshouse");
 }
-
-async function ask(page: Page, q: string, waitText: string): Promise<void> {
-  await page.locator("#question").fill(q);
-  await page.locator("#question").press("Enter");
-  await page.getByText(waitText).first().waitFor({ timeout: 30000 });
-  await page.locator("#stop").waitFor({ state: "hidden", timeout: 30000 });
-  await page.waitForTimeout(500);
-  await page.evaluate(() => document.getElementById("thread")!.scrollTo(0, 0));
+async function capture(page: Page, scene: Scene) {
+  const ask = async (q: string, result: string) => {
+    await page.locator("#question").fill(q);
+    await page.locator("#send").click();
+    await expect(page.locator("#log .msg.assistant").last()).toContainText(result);
+    await expect(page.locator("#stop")).toBeHidden();
+  };
+  if (scene === "find" || scene === "approve") {
+    await page
+      .locator("#question")
+      .fill(scene === "find" ? "Find my latest invoice and open it." : "Ask about two spots for Saturday’s hike.");
+    await page.getByRole("radio", { name: "Scout" }).check();
+    await page.getByRole("button", { name: "Start task" }).click();
+    if (scene === "find") {
+      await page.locator("#confirm-once").click();
+      await expect(page.locator("#task .trace-head")).toContainText("Finished", { timeout: 18000 });
+      await page.locator("#task .trace-head").click();
+      await expect(page.locator("#task .say")).toHaveCount(2);
+      await expect(page.locator("#log")).toContainText("November invoice");
+    } else {
+      await expect(page.locator("#confirm-what")).toBeVisible({ timeout: 12000 });
+      await page.locator("#task .trace-head").click();
+    }
+  } else if (scene === "ask") {
+    await ask("Can I return this jacket if it doesn’t fit?", "30 days");
+    await ask("What does it cost to exchange it?", "Exchanges");
+  } else if (scene === "summary") {
+    await ask("Summarize this trail guide", "Juniper Lake");
+  } else if (scene === "coupons") {
+    await page.locator("#page-coupon").click();
+    await page.getByRole("button", { name: "Use the best one" }).click({ timeout: 65000 });
+    await expect(page.locator("#log .msg.assistant").last()).toContainText("TRAIL20", { timeout: 15000 });
+  } else if (scene === "workflow") {
+    await page.locator("#plus").click();
+    await page.locator("#workflows").click();
+    const d = page.locator("#workflow-dialog");
+    await d.getByRole("button", { name: "New workflow" }).click();
+    await d.getByLabel("Workflow name").fill("Weekend gear check");
+    await d
+      .getByRole("textbox", { name: /Steps/ })
+      .fill(
+        "Find waterproof jackets in medium.\nShow in-stock options under $150.\nCompare the three lightest jackets.",
+      );
+    await d.getByRole("button", { name: "Save workflow" }).click();
+    await expect(d.getByRole("heading", { name: "Weekend gear check" })).toBeVisible();
+  } else if (scene === "tabs") {
+    await page.locator("#plus").click();
+    await page.getByRole("button", { name: "Compare tabs" }).click();
+    const d = page.getByRole("dialog", { name: "Compare tabs" });
+    await d.getByRole("checkbox", { name: /Cedar Ridge/ }).check();
+    await d.getByRole("button", { name: "Prepare comparison" }).click();
+    const posted = page.waitForRequest("https://api.anthropic.com/v1/messages");
+    await page.locator("#send").click();
+    const content = (await posted).postData();
+    expect(content).toContain("4-mile loop");
+    expect(content).toContain("6-mile loop");
+    await expect(page.locator("#log .msg.assistant").last()).toContainText("extra hour");
+    await expect(page.locator("#stop")).toBeHidden();
+  }
+  if (scene === "workflow") await page.locator("#workflow-dialog h3").click();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(850);
+  await page.locator("#thread").evaluate((e) => (e.scrollTop = 0));
+  await page.waitForTimeout(200);
 }
-
-const DONE = '<svg class="i done-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>';
-const PULSE = '<span class="pulse" aria-hidden="true"><i></i><i></i><i></i></span>';
-const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-const PAGE = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16"/></svg>';
-
-async function stage(page: Page, html: string): Promise<void> {
-  await page.evaluate((html) => {
-    document.getElementById("empty")?.setAttribute("hidden", "");
-    document.documentElement.removeAttribute("data-chat-empty");
-    document.getElementById("log")!.innerHTML = html;
-    document.getElementById("send")?.setAttribute("hidden", "");
-    document.getElementById("stop")?.removeAttribute("hidden");
-  }, html);
-}
-
-for (const [dev, d] of Object.entries(DEVS)) {
-  test.describe(dev, () => {
-    test.use({ ...d.ctx, colorScheme: "light" });
-    const shot = (page: Page, n: string) => page.waitForTimeout(400).then(() => page.screenshot({ path: join(OUT, `${dev}-${n}.png`) }));
-
-    test("summary", async ({ page }) => {
-      await open(page, d.look, SUMMARY, { url: "https://parks.test/yosemite-autumn", title: "Yosemite in autumn" });
-      await ask(page, "Summarize this page", "Mirror Lake");
-      await shot(page, "1-summary");
-    });
-    test("ask", async ({ page }) => {
-      await open(page, d.look, ANSWER, { url: "https://trailco.test/merino-socks", title: "Merino hiking socks, 3-pack" });
-      await ask(page, "Is this a good price?", "Outdoor Depot");
-      await shot(page, "2-ask");
-    });
-    test("scout mode", async ({ page }) => {
-      await open(page, d.look, ANSWER, { url: "https://campsites.test/reserve", title: "Reserve a campsite" });
-      await stage(page, `<div class="msg user"><span class="mode">Scout</span>Book site 14 for Friday and Saturday with my details</div>
-        <div class="trace" id="task"><button type="button" class="trace-head" aria-expanded="true">${PULSE}<span>Working 34s</span>${CHEV}</button>
-        <div class="trace-body">
-        <div class="step">${PAGE}<span>Browsed · 7 actions</span></div>
-        <p class="say">Filled in your name, dates and 2 adults. Total: $64.00.</p>
-        <details class="steps"><summary>Steps (9)</summary><ol></ol></details></div></div>`);
-      await page.evaluate(() => {
-        const c = document.getElementById("confirm")!;
-        c.hidden = false;
-        document.getElementById("confirm-what")!.textContent = "Click “Reserve and pay” on campsites.test ($64.00)";
-        document.getElementById("confirm-reason")!.textContent = "This looks like it places an order or makes a payment.";
+for (const [device, options] of Object.entries(devices)) {
+  test.describe(device, () => {
+    test.use({ ...options, deviceScaleFactor: 3 });
+    for (const scene of Object.keys(scenes) as Scene[]) {
+      if (scene === "tabs" && device !== "mac") continue;
+      test(scene, async ({ page }) => {
+        await open(page, scene, device === "mac");
+        await capture(page, scene);
+        await page.screenshot({ path: join(out, device + "-" + scene + ".png"), animations: "disabled" });
       });
-      await shot(page, "3-scout-mode");
-    });
-    test("coupons", async ({ page }) => {
-      await open(page, d.look, ANSWER, { url: "https://trailco.test/cart", title: "Your cart" });
-      await stage(page, `<div class="msg user">Find coupons</div>
-        <p class="coupon-step">${DONE}<span>Read your cart: $64.00 at Trail &amp; Co</span></p>
-        <p class="coupon-step">${DONE}<span>Searched 38 coupon sites, found 11 codes</span></p>
-        <p class="coupon-step busy">${PULSE}<span>Trying codes at checkout · 6 of 11</span></p>
-        <div class="trace"><button type="button" class="trace-head" aria-expanded="true"><span>Working 48s</span>${CHEV}</button>
-        <div class="trace-body">
-          <div class="attempt good"><span class="code">TRAIL15</span><span> · $54.40 · saves $9.60 · Works, 15% off · </span><a href="#">blog</a></div>
-          <div class="attempt"><span class="code">WELCOME10</span><span> · $64.00 · New customers only · </span><a href="#">store email</a></div>
-          <div class="attempt"><span class="code">FREESHIP</span><span> · $64.00 · Expired · guess</span></div>
-          <div class="attempt"><span class="code">SOCKS20</span><span> · $64.00 · Not valid · </span><a href="#">forum</a></div>
-          <div class="controls"><button class="btn" type="button">Stop</button></div>
-        </div></div>`);
-      await shot(page, "4-coupons");
-    });
-    test("settings", async ({ page }) => {
-      await open(page, d.look, ANSWER, { url: "https://trailco.test/", title: "Trail & Co" });
-      await page.locator("#settings-open").click();
-      await page.waitForTimeout(300);
-      await page.locator("#provider-title").evaluate((n) => n.scrollIntoView({ block: "start" }));
-      await shot(page, "5-settings");
-    });
+    }
   });
 }

@@ -26,6 +26,8 @@ export interface SnapElement {
   href?: string;
   /** aria-expanded on a toggle: false while what it controls is collapsed. */
   expanded?: boolean;
+  selected?: boolean;
+  choices?: string[];
 }
 
 export interface Snapshot {
@@ -36,6 +38,7 @@ export interface Snapshot {
   truncated: boolean;
   couponDialog?: boolean;
   /** Part 3: the visible area in CSS pixels, set by the content script. */
+  scroll?: { x: number; y: number };
   viewport?: { width: number; height: number };
 }
 
@@ -45,6 +48,7 @@ export interface SnapshotOptions {
   maxTextChars?: number;
   maxElements?: number;
   couponScope?: boolean;
+  taskScope?: boolean;
   /** Called per element so the action executor (T009) can resolve refs. */
   onRef?: (ref: string, node: SnapNode) => void;
 }
@@ -100,7 +104,7 @@ function roleOf(node: SnapNode): string | null {
     if (type === "hidden") return null;
     return INPUT_ROLES[type] ?? "textbox";
   }
-  if (explicit && /^(button|link|checkbox|radio|tab|menuitem|switch|textbox|combobox)$/.test(explicit)) {
+  if (explicit && /^(button|link|checkbox|radio|tab|menuitem|menuitemradio|menuitemcheckbox|option|switch|textbox|combobox)$/.test(explicit)) {
     return explicit;
   }
   return null;
@@ -206,7 +210,20 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     used += s.length;
   };
 
+  // Menus and dialogs are often mounted at the very end of a long document.
+  // Visit them first so the element cap cannot hide the newly opened controls.
+  const foreground = new Set<SnapNode>();
+  function findForeground(node: SnapNode): void {
+    if (node.tag === "#text" || isHidden(node) || SKIP_TAGS.has(node.tag)) return;
+    if (node.attrs["aria-modal"] === "true" || (node.tag === "dialog" && node.attrs.open !== undefined)
+        || /^(dialog|alertdialog|menu|listbox)$/.test(node.attrs.role ?? "")) {
+      foreground.add(node);
+      return;
+    }
+    for (const child of node.children) findForeground(child);
+  }
   const walk = (node: SnapNode, wrappingLabel = ""): void => {
+    if (foreground.has(node)) return;
     if (node.tag === "#text") {
       push(squash(node.text ?? "", maxText));
       return;
@@ -231,6 +248,11 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
         if (node.attrs.disabled !== undefined) el.disabled = true;
         if (node.tag === "a") el.href = squash(node.attrs.href ?? "", MAX_VALUE);
         if (node.attrs["aria-expanded"] === "true" || node.attrs["aria-expanded"] === "false") el.expanded = node.attrs["aria-expanded"] === "true";
+        if (opts.taskScope && !sensitive) {
+          const selected = node.attrs["aria-selected"] ?? node.attrs["aria-checked"] ?? node.attrs["aria-pressed"];
+          if (selected === "true" || selected === "false") el.selected = selected === "true";
+          if (node.attrs["aria-disabled"] === "true") el.disabled = true;
+        }
         if (sensitive) {
           el.redacted = true;
           el.value = REDACTED;
@@ -261,6 +283,15 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     for (const c of node.children) walk(c, label);
     if (block) push("\n");
   };
+  if (opts.taskScope) {
+    findForeground(root);
+    const panels = [...foreground].reverse();
+    foreground.clear();
+    for (const panel of panels) {
+      walk(panel);
+      foreground.add(panel);
+    }
+  }
   walk(root);
 
   const text = parts

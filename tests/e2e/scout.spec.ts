@@ -55,7 +55,7 @@ function textTurn(text: string): string {
 }
 
 const act = (actions: unknown[]): string => toolTurn("act", { actions });
-const finish = (summary: string): string => toolTurn("finish", { summary });
+const finish = (summary: string): string => toolTurn("finish", { summary, completed: true });
 
 const TAB = { id: 1, windowId: 1, title: "Test shop", url: "https://shop.test/checkout", active: true };
 const PRIVATE_TAB = { id: 7, windowId: 1, title: "Private", url: "https://shop.test/private", active: false, incognito: true };
@@ -88,7 +88,12 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
       // through executeScript. They exist only once the worker injects the
       // files, as in a real tab, so the on-demand injection path is exercised.
       const contentHandler = (r: { type: string; target?: unknown; action?: { type: string } }) => {
-        if (r.type === "scout:snapshot") return snapshot;
+        if (r.type === "scout:snapshot") {
+          if (data?.headlines) return { ...snapshot, elements: Array.from({ length: 20 }, (_, i) => ({
+            ref: "e" + (i + 1), tag: "a", role: "link", name: "Headline " + i, href: "https://paper" + i + ".test/story?ref=hiddenParam",
+          })) };
+          return snapshot;
+        }
         if (r.type === "scout:task-probe") {
           const t = r.target as { ref?: string; x?: number; y?: number } | "focused";
           if (t === "focused") return elements.e1;
@@ -283,6 +288,7 @@ test("every sensitive action asks first, even when the server marks it pre-appro
   await expect(page.getByRole("log", { name: "Conversation" }).getByText("Gave up.")).toBeVisible();
   await expect(page.locator("#task .step.bad")).toHaveText("Denied: click “Place order”");
   await expect(taskLog(page)).toContainText("Denied: click “Place order”");
+  await expect.poll(async () => JSON.stringify((await fake(page)).store.diagnostics)).toContain("confirm:asked payment");
   expect(await acts(page)).toEqual([]);
 });
 
@@ -542,4 +548,72 @@ test("all seven workflow starters open as editable drafts without a provider cal
     await d.getByRole("button", { name: "Cancel" }).click();
   }
   expect(calls()).toBe(0);
+});
+
+test("Scout follow-ups keep user goals, exclude model replies, and start fresh in a new chat", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url() === "https://api.anthropic.com/v1/messages") requests.push(request.postData() ?? "");
+  });
+  const at = Date.now();
+  await openPopup(page, [finish("Model reply 887"), finish("Second reply 331"), finish("Fresh reply")], {
+    data: {
+      tabState: { 1: { conv: "current", open: true, at } },
+      privateConversations: { 7: ["private"] },
+      history: [
+        { at, kind: "agent", conv: "current", question: "Look for account 412", answer: "Restored reply 219" },
+        { at, kind: "agent", conv: "private", question: "Private account 992", answer: "Hidden" },
+        { at, kind: "agent", conv: "other", question: "Other account 193", answer: "Hidden" },
+      ],
+    },
+  });
+  await startTask(page, "Find billing for workspace 721");
+  await expect(page.getByText("Model reply 887")).toBeVisible();
+  expect(requests[0]).toContain("Look for account 412");
+  expect(requests[0]).not.toMatch(/Private account 992|Other account 193|Restored reply 219/);
+  await startTask(page, "Try the account menu instead");
+  await expect(page.getByText("Second reply 331")).toBeVisible();
+  expect(requests[1]).toContain("Find billing for workspace 721");
+  expect(requests[1]).toContain("Try the account menu instead");
+  expect(requests[1]).not.toContain("Model reply 887");
+  await page.locator("#new-chat").click();
+  await startTask(page, "Find a blue jacket");
+  await expect(page.getByText("Fresh reply")).toBeVisible();
+  expect(requests[2]).not.toContain("workspace 721");
+  expect(requests[2]).not.toContain("Try the account menu");
+  const diagnostics = JSON.stringify((await fake(page)).store.diagnostics);
+  expect(diagnostics).toContain("shop.test");
+  expect(diagnostics).not.toContain("workspace 721");
+});
+
+
+test("Scout diagnostics distinguish model retries and cross-site approvals without copying the task or model text", async ({ page }) => {
+  await openPopup(page, [
+    textTurn("Private model response 707"),
+    act([{ type: "navigate", url: "https://outside.example/" }]),
+    finish("Stopped."),
+  ]);
+  await startTask(page, "Browse private request 392");
+  await confirmCard(page).getByRole("button", { name: "Deny" }).click();
+  const diagnostics = async () => JSON.stringify((await fake(page)).store.diagnostics);
+  await expect.poll(diagnostics).toContain("confirm:asked leave_site");
+  expect(await diagnostics()).toContain("step:note invalid-response");
+  expect(await diagnostics()).not.toMatch(/Private model response 707|private request 392/);
+});
+
+test("a short iPhone sheet shows the exact link list, with one denial for the whole run", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  const refs = Array.from({ length: 20 }, (_, i) => "e" + (i + 1));
+  const { calls } = await openPopup(page, [toolTurn("visit_links", { refs })], { data: { headlines: true } });
+  await startTask(page, "Visit 20 headlines and return after each");
+  const card = confirmCard(page);
+  await expect(card).toContainText("Open 20 links");
+  await expect(card).toContainText("20. https://paper19.test/story");
+  await expect(card).not.toContainText("hiddenParam");
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeInViewport();
+  await card.getByRole("button", { name: "Deny" }).click();
+  await expect(page.getByText(/No links in this list were opened/)).toBeVisible();
+  expect(calls()).toBe(1);
+  expect(await acts(page)).toEqual([]);
 });

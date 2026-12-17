@@ -350,7 +350,7 @@ function taskPlan(body) {
   if (/Action results/.test(last)) {
     const ok = (last.match(/"ok":true/g) ?? []).length;
     const failed = (last.match(/"ok":false/g) ?? []).length;
-    return { text: "", tool: { name: "finish", input: { summary: "Mock task finished: " + ok + " action(s) done, " + failed + " not done." } } };
+    return { text: "", tool: { name: "finish", input: { completed: failed === 0, summary: "Mock task finished: " + ok + " action(s) done, " + failed + " not done." } } };
   }
   const marker = /\[mock:actions=([^\]]+)\]/.exec(goal);
   const actions = marker ? marker[1].split("|").map(taskAction) : TASK_DEFAULT;

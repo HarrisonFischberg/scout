@@ -42,7 +42,7 @@ function scripted(turns: StreamEvent[][]): ProviderClient {
   };
 }
 const act = (actions: unknown[]): StreamEvent => ({ type: "tool_call", id: "a", name: "act", input: { actions } });
-const finish = (summary: string): StreamEvent => ({ type: "tool_call", id: "f", name: "finish", input: { summary } });
+const finish = (summary: string): StreamEvent => ({ type: "tool_call", id: "f", name: "finish", input: { summary, completed: true } });
 
 interface Fake {
   host: TaskHost;
@@ -67,7 +67,7 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
     tab: async (id) => tabs.find((t) => t.id === id) ?? null,
     content: async (_tab, req) => {
       f.content.push(req);
-      if (req.type === "scout:snapshot") return SNAP;
+      if (req.type === "scout:snapshot") return { ...SNAP, url: tabs.find(t => t.id === _tab)?.url ?? SNAP.url };
       if (req.type === "scout:task-probe") {
         const ref = req.target === "focused" ? "e2" : "ref" in req.target ? req.target.ref : "e2";
         const el = SNAP.elements.find((e) => e.ref === ref);
@@ -81,7 +81,7 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
     access: async () => parsePageAccess((await storage.get("pageAccess")).pageAccess),
     admin: async () => [],
     provider: async () => provider,
-    settings: async () => ({ provider: "anthropic", model: "m" }),
+    settings: async () => ({ provider: "anthropic", model: "claude-sonnet-5-5" }),
     log: { add: async () => undefined },
     confirmTimeoutMs: opts.confirmTimeoutMs,
     setIcon: async (tabId, active) => void f.icons.push([tabId, active]),
@@ -235,6 +235,18 @@ describe("saved workflow host", () => {
   const start = { tab_id: 1, goal: "Audit", source: "panel" as const, workflow: { id: "a", revision: "b", start: 0, values: [] } };
   const verified: StreamEvent = { type: "tool_call", id: "finish", name: "finish", input: { summary: "Confirmed", completed: true } };
 
+  it("shares one saved dollar limit across workflow steps and reports cost on the wire", async () => {
+    const f = fake(scripted([[verified, { type: "usage", usage: { inputTokens: 9000, outputTokens: 1000 } }], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    f.storage.data.scoutMaxUsd = 0.04;
+    f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    const out = await f.host.outcome(task_id);
+    expect(out?.status).toBe("spending_limit");
+    expect(out?.summary).toContain("Step 2");
+    expect(f.posted.find(p => p.kind === "done")?.estimatedUsd).toBeCloseTo(0.028, 8);
+  });
+
   it("finishes in the worker after the popup closes and emits just one final outcome", async () => {
     const f = fake(scripted([[verified], [verified]]));
     f.storage.data.scoutWorkflows = [template];
@@ -248,7 +260,7 @@ describe("saved workflow host", () => {
   });
 
   it("requires explicit step success and leaves an interrupted checkpoint without the input or page", async () => {
-    const f = fake(scripted([[finish("Unable to finish")], [verified]]));
+    const f = fake(scripted([[{ ...verified, input: { summary: "Unable to finish" } }], [verified]]));
     f.storage.data.scoutWorkflows = [template];
     f.host.watch(f.port, 1);
     const { task_id } = await f.host.start(start);

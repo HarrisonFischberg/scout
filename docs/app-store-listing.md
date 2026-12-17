@@ -1,19 +1,43 @@
-# App Store listing
+# Scout on the App Store
 
-Names and short copy decided by the owner on 2026-10-16; renamed to Scout AI
-Assistant on 2026-10-19 (owner, so the same name works on Chrome and Firefox;
-their listings are in `store/chrome/listing.md`). The full App Store
-listing (description, keywords, URLs, privacy label, age rating, review notes,
-screenshots) is in `docs/app-store-submission.md` (2026-10-20).
+The current en-US product page files for version 1.5.4 are in
+[store/apple](../store/apple/). The [original submission kit](app-store-submission.md)
+documents launch decisions from October 2026. Use the versioned store files for updates.
 
-| Field | Text | Length / limit | Where it is set |
-| --- | --- | --- | --- |
-| App name (App Store listing, owner 2026-10-22) | Scout AI Browser Assistant | 26 / 30 | App Store Connect (not in this repo) |
-| Subtitle | Summaries, answers, coupons | 27 / 30 | App Store Connect (not in this repo) |
-| iOS home-screen name | Scout | 5 | `APP_DISPLAY_NAME` in the iOS app target, read by `apple/App/Info.plist` |
-| Mac app name (Dock, menu bar) | Scout AI Assistant | — | `APP_DISPLAY_NAME` in the macOS app target (`PRODUCT_NAME`, the built file name, is still "Scout for Safari") |
-| Extension name (Safari settings, toolbar) | Scout AI Assistant | — | `src/manifest.json` `name`, `apple/Extension/Info.plist` |
-| Extension description | Your AI assistant in the browser: summarize pages, ask questions, compare tabs, fill forms and find coupons with your own AI key. | 129 / 132 | `src/manifest.json` `description` |
+| Field | Value | Source |
+| --- | --- | --- |
+| App Store name | Scout AI Browser Assistant | [Name](../store/apple/metadata/en-US/name.txt) |
+| Subtitle | Automate web tasks in Safari | [Subtitle](../store/apple/metadata/en-US/subtitle.txt) |
+| Description, promotional text, keywords and release notes | English (US) | [Public copy](../store/apple/metadata/en-US/) |
+| iPhone and iPad | Six dark screenshots per display | [iOS images](../store/apple/screenshots/ios/en-US/) |
+| Mac | Seven dark screenshots including Compare tabs | [Mac images](../store/apple/screenshots/mac/en-US/) |
+| Home screen | Scout | `APP_DISPLAY_NAME` in the iOS target |
+| Mac and Safari extension | Scout AI Assistant | macOS target and [manifest](../src/manifest.json) |
 
-The name "Scout AI Assistant" is the owner's choice (2026-10-19; earlier "Scout for Safari", 2026-10-16);
-see launch-blocker 21.
+## Reproduce the gallery
+
+Run from the repo root on a Mac with Playwright WebKit and Chromium installed.
+WebKit renders the release extension using Glasshouse and the system dark appearance.
+The capture tests exercise the popup and worker against local example pages, provider
+responses and a synthetic native bridge. The compositor adds original landscape artwork
+and captions around the captured panels. The illustrations and captions are separate
+from the extension. No personal browsing data or real API credentials are needed.
+
+```sh
+npm run build:release
+npx playwright test -c impeccable-review/tools/appstore.config.ts
+node store/apple/art-source/render.mjs
+npm run check:screenshots
+npm run build
+```
+
+For archived releases, set `SCOUT_IOS_RES` and `SCOUT_MAC_RES` to the extension
+directories containing the signed builds’ popup and worker files. In that case
+skip both build commands. Use `OUT` to choose another panel directory and
+`GALLERY` to render a separate candidate gallery.
+
+The ordered [scene list](../store/apple/art-source/shots.json) controls the headings
+and the Mac-only comparison. Review the first three images together at thumbnail
+size. Check for truncated controls, especially the approval prompt and the last
+coupon result. Keep screenshots showing representative examples, and keep the
+provider key requirement visible in the promotional text.
