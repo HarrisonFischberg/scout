@@ -194,6 +194,7 @@ describe("web search (T019)", () => {
     const f: FetchLike = async (_u, init) => {
       body = String(init.body);
       return sse([
+        { type: "response.output_item.done", item: { type: "web_search_call", action: { type: "open_page" } } },
         { type: "response.output_item.done", item: { type: "web_search_call", action: { type: "search", sources: [{ type: "url", url: "https://deals.test/a" }] } } },
         {
           type: "response.output_text.annotation.added",
@@ -202,8 +203,10 @@ describe("web search (T019)", () => {
         { type: "response.completed", response: { usage: { input_tokens: 5, output_tokens: 3 } } },
       ]);
     };
-    const ev = await collect(createProvider("openai", { apiKey: "k", fetch: f }).stream(search));
-    expect(JSON.parse(body).tools).toEqual([{ type: "web_search" }]);
+    const ev = await collect(createProvider("openai", { apiKey: "k", fetch: f }).stream({ ...search, webSearchMaxUses: 4 }));
+    expect(JSON.parse(body).tools).toEqual([{ type: "web_search", search_context_size: "low" }]);
+    expect(JSON.parse(body).max_tool_calls).toBe(4);
+    expect(ev).toContainEqual({ type: "usage", usage: { inputTokens: 5, outputTokens: 3, webSearches: 1 } });
     // The pages each search returned are asked for, so a code's page can be checked against them.
     expect(JSON.parse(body).include).toEqual(["web_search_call.action.sources"]);
     expect(ev).toContainEqual({ type: "source", url: "https://deals.test/a" });
@@ -217,7 +220,7 @@ describe("web search (T019)", () => {
       return sse([{ type: "message_stop" }]);
     };
     await collect(createProvider("anthropic", { apiKey: "k", fetch: f }).stream({ ...search, webSearch: false, webFetch: true, webFetchMaxUses: 8 }));
-    expect(JSON.parse(body).tools).toEqual([{ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, citations: { enabled: true }, max_content_tokens: 40_000 }]);
+    expect(JSON.parse(body).tools).toEqual([{ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, citations: { enabled: true }, max_content_tokens: 8_000 }]);
   });
 
   it("omits tools when search is off and no tools given", async () => {
@@ -297,7 +300,7 @@ describe("web search depth and fetch (T031)", () => {
     for await (const ev of p.stream({ model: "m", messages: [{ role: "user", content: "x" }], maxTokens: 10, webSearch: true, webSearchMaxUses: 8, webFetch: true, webFetchMaxUses: 5 })) events.push(ev);
     expect(JSON.parse(body).tools).toEqual([
       { type: "web_search_20260209", name: "web_search", max_uses: 8 },
-      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 5, citations: { enabled: true }, max_content_tokens: 40_000 },
+      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 5, citations: { enabled: true }, max_content_tokens: 8_000 },
     ]);
     expect(events).toContainEqual({ type: "fetch", url: "https://linktr.ee/example", ok: true, chars: 30 });
     expect(events).toContainEqual({ type: "source", url: "https://linktr.ee/example", title: "Example links", page: "Use code CREATOR10 for 10% off" });

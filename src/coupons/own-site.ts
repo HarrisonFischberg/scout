@@ -7,7 +7,7 @@
 // hosted checkout (shop.app) this is the only way to reach the store's site,
 // since the tab is on the checkout's host.
 import type { PageBrowser } from "./browser-read";
-import { codesWithContext, MAX_STORE_CODES, type StoreCode } from "./store";
+import { codesWithContext, MAX_PAGE_CODES, type StoreCode } from "./store";
 import type { Snapshot } from "../snapshot/snapshot";
 
 /** Pages read besides the home page. */
@@ -43,9 +43,14 @@ export function ownSitePages(home: Snapshot, domain: string, max = OWN_SITE_PAGE
     const page = u.origin + path;
     if (!out.includes(page)) out.push(page);
   }
-  // Pages with promotion words in their path before the plain /pages/* ones.
-  const strong = (p: string): number => (/offer|promo|deal|discount|coupon|sale|reward|vip|welcome|first|student|military|refer/i.test(new URL(p).pathname) ? 0 : 1);
-  return out.sort((a, b) => strong(a) - strong(b)).slice(0, max);
+  // A store may publish its rotating banner offers in a dedicated coupon
+  // directory. Prefer those links to product collections within the same cap.
+  const priority = (page: string): number => {
+    const path = new URL(page).pathname;
+    if (/(?:^|[-_/])(?:coupons?|promo-codes?|discount-codes?|deals|offers)(?:\.html?)?$/i.test(path)) return 0;
+    return /offer|promo|deal|discount|coupon|sale|reward|vip|welcome|first|student|military|refer/i.test(path) ? 1 : 2;
+  };
+  return out.sort((a, b) => priority(a) - priority(b)).slice(0, max);
 }
 
 async function readPage(b: PageBrowser, url: string): Promise<Snapshot | null> {
@@ -70,25 +75,33 @@ export interface OwnSiteRead {
  * read (no access, a bot wall) or the time runs out.
  */
 export async function readOwnSite(b: PageBrowser, domain: string, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<OwnSiteRead> {
-  const found: OwnSiteCode[] = [];
-  let pages = 0;
-  const take = (snap: Snapshot, url: string): void => {
-    pages++;
-    for (const c of codesWithContext(snap.text)) {
-      if (!found.some((f) => f.code === c.code)) found.push({ ...c, url });
-    }
+  // Keep completed reads in link order. A slow unrelated product page
+  // must not discard a coupon directory that already finished.
+  const completed: Array<{ url: string; codes: StoreCode[] }> = [];
+  const take = (snap: Snapshot, url: string, index: number): void => {
+    completed[index] = { url, codes: codesWithContext(snap.text, MAX_PAGE_CODES) };
   };
   const work = (async () => {
     const homeUrl = "https://" + domain + "/";
     const home = await readPage(b, homeUrl);
     if (!home || opts.signal?.aborted) return;
-    take(home, homeUrl);
-    const more = ownSitePages(home, domain);
-    const read = await Promise.all(more.map(async (url) => ({ url, snap: opts.signal?.aborted ? null : await readPage(b, url) })));
-    for (const r of read) if (r.snap) take(r.snap, r.url);
+    take(home, homeUrl, 0);
+    await Promise.all(ownSitePages(home, domain).map(async (url, i) => {
+      if (opts.signal?.aborted) return;
+      const snap = await readPage(b, url);
+      if (snap && !opts.signal?.aborted) take(snap, url, i + 1);
+    }));
   })();
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([work.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, opts.timeoutMs ?? OWN_SITE_MS)))]);
   clearTimeout(timer);
-  return { codes: found.slice(0, MAX_STORE_CODES), pages };
+  const found = new Map<string, OwnSiteCode>();
+  let pages = 0;
+  completed.forEach(({ url, codes }) => {
+    pages++;
+    for (const c of codes) {
+      if (!found.has(c.code) && found.size < MAX_PAGE_CODES) found.set(c.code, { ...c, url });
+    }
+  });
+  return { codes: [...found.values()], pages };
 }
