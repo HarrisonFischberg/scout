@@ -8,7 +8,7 @@
 // hidden parts included, and keeps only codes with the words around them.
 // Nothing leaves the device but those codes, and no model is involved.
 import type { SnapNode } from "../snapshot/snapshot";
-import { codesWithContext, MAX_STORE_CODES, type StoreCode } from "./store";
+import { codesWithContext, MAX_PAGE_CODES, type StoreCode } from "./store";
 
 const SKIP = new Set(["script", "style", "noscript", "template", "head", "title", "svg", "canvas", "video", "audio"]);
 // Elements whose edges end a phrase, so text from two boxes does not run together.
@@ -56,7 +56,7 @@ export function pageCodeText(root: SnapNode, max = PAGE_TEXT_MAX): string {
 }
 
 /** Codes the page shows, strict matches first (see codesWithContext). */
-export function pageCodes(root: SnapNode, max = MAX_STORE_CODES): StoreCode[] {
+export function pageCodes(root: SnapNode, max = MAX_PAGE_CODES): StoreCode[] {
   return codesWithContext(pageCodeText(root), max);
 }
 

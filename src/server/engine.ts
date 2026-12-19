@@ -290,6 +290,10 @@ export class ScoutServer {
         const pasted = req.images ?? [];
         messages[messages.length - 1] = { role: "user", content: withImages(textOf(last.content) + pageImagesNote(sendPics, pasted.length), [...pasted, ...sendPics]) };
       }
+      // Only reuse evidence already present in this answer. Always run the
+      // tool again so permissions and changed page contents are respected.
+      const initial = textOf(messages[messages.length - 1]!.content);
+      const seenReads = new Map<string, string>();
       const maxRounds = this.deps.maxRounds ?? 6;
       for (let round = 0; provider && round < maxRounds && !signal.aborted; round++) {
         // The last round offers no tools, so the model has to answer.
@@ -349,7 +353,19 @@ export class ScoutServer {
         });
         const replies = await Promise.all(calls.map((c, i) => this.requestTool(run, req.message_id + "." + (round + 1) + "." + (i + 1), c)));
         if (signal.aborted) break;
-        messages.push({ role: "user", content: toolResultsTurn(calls, replies) });
+        const compact = replies.map((reply, i) => {
+          const name = calls[i]!.name;
+          if (reply.status !== "ok" || (name !== "read_page" && name !== "search_tabs")) return reply;
+          if (name === "read_page" && reply.text.startsWith("<untrusted_page_content>") && initial.includes(reply.text)) {
+            return { ...reply, text: "Matches the page in the original message." };
+          }
+          const key = name + "\n" + reply.text;
+          const prior = seenReads.get(key);
+          if (prior) return { ...reply, text: "Matches " + prior + " above." };
+          seenReads.set(key, "tool round " + (round + 1) + ", result " + (i + 1));
+          return reply;
+        });
+        messages.push({ role: "user", content: toolResultsTurn(calls, compact) });
       }
     } catch (err) {
       if (!signal.aborted) {

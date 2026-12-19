@@ -5,6 +5,7 @@
 // and passes the answer as `decision`; the host refuses without it.
 import { checkSchema } from "../bridge/messages";
 import { fencePage, unfence } from "../chat/prompt";
+import { passages } from "../context/passages";
 import { cleanUrl } from "../context/clean";
 import type { TabRead, TabRef } from "../context/gather";
 import { isVideoText, VIDEO_PAGE_CHARS } from "../context/youtube";
@@ -102,7 +103,9 @@ async function run(req: ToolRequest, deps: ToolHostDeps): Promise<ToolResult> {
       if (read.shared.status === "blocked") return result("blocked-by-user", "The user does not allow Scout to read this site.", site);
       if (read.shared.status === "timeout") return result("timeout", "The page did not answer in time.", site);
       if (!read.page) return result("error", "Could not read that tab.", site);
-      return result("ok", fencePage(read.page, isVideoText(read.page.text, read.page.url) ? VIDEO_PAGE_CHARS : undefined), site, { shared: { title: read.shared.title, host: site } });
+      const page = read.page;
+      const text = typeof input.query === "string" ? passages(page.text, input.query, 6000, true) : page.text;
+      return result("ok", fencePage({ ...page, text }, isVideoText(page.text, page.url) ? VIDEO_PAGE_CHARS : undefined), site, { shared: { title: read.shared.title, host: site } });
     }
 
     case "search_tabs": {
@@ -115,25 +118,30 @@ async function run(req: ToolRequest, deps: ToolHostDeps): Promise<ToolResult> {
       const allowed = (t: { url: string }): boolean => !blockedBy(t.url, access, admin);
       const lines: string[] = [];
       const found: Array<{ url: string }> = [];
+      const describe = (t: { title: string; url: string }) => {
+        const url = cleanUrl(t.url);
+        const title = t.title.replace(/\s+/g, " ").slice(0, 200);
+        return title + " (" + (url.length > 350 ? url.slice(0, 350) + "… [truncated]" : url) + ")";
+      };
       // Private tabs are never listed: a search from a regular window must not reveal them.
       for (const t of (await deps.allTabs()).filter((t) => !t.incognito && allowed(t) && matches(query, t))) {
         if (found.length >= limit) break;
         found.push(t);
-        lines.push("open tab " + t.id + ": " + t.title + " (" + cleanUrl(t.url) + ")");
+        lines.push("open tab " + t.id + ": " + describe(t));
       }
       const notes: string[] = [];
       if (deps.searchHistory) {
         for (const h of (await deps.searchHistory(query, limit).catch(() => [])).filter(allowed)) {
           if (found.length >= limit) break;
           found.push(h);
-          lines.push("history: " + h.title + " (" + cleanUrl(h.url) + ")");
+          lines.push("history: " + describe(h));
         }
       } else notes.push("History search is not available in this browser.");
       if (deps.recentlyClosed) {
         for (const c of (await deps.recentlyClosed(limit).catch(() => [])).filter((c) => allowed(c) && matches(query, c))) {
           if (found.length >= limit) break;
           found.push(c);
-          lines.push("recently closed: " + c.title + " (" + cleanUrl(c.url) + ")");
+          lines.push("recently closed: " + describe(c));
         }
       } else notes.push("Recently closed tabs are not available in this browser.");
       const body = lines.length ? lines.join("\n") : "No matches.";

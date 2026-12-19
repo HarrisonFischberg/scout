@@ -4,7 +4,7 @@
 // the codes there. Synthetic stores, pages and codes only; the tab is a fake.
 import { describe, expect, it } from "vitest";
 import { BROWSER_MAX_PAGES, browserRead, browserTrace, codeAlone, couponControls, revealedCodes, type PageBrowser } from "../../src/coupons/browser-read";
-import { majorSitePages, suggestCodes } from "../../src/coupons/codes";
+import { browserEvidence, majorSitePages, suggestCodes } from "../../src/coupons/codes";
 import { identifyMerchant } from "../../src/coupons/merchant";
 import type { ProviderClient, StreamEvent, ChatRequest } from "../../src/providers";
 import type { SnapElement, Snapshot } from "../../src/snapshot/snapshot";
@@ -344,4 +344,36 @@ describe("the big coupon sites", () => {
     expect(shown).toContain("joinhoney.com/shop/synthshop");
     expect(shown).not.toContain("retailmenot.com/view/synthshop.test>>>");
   });
+});
+
+describe("coupon evidence sent to the model", () => {
+  it("shares one budget and prioritizes codes beyond long navigation and repeated offers", () => {
+    const pages = Array.from({ length: 16 }, (_, i) => ({
+      url: "https://coupons.test/shop-" + i,
+      text: "Unrelated navigation " + "Category information ".repeat(700) + "Save 10% today! ".repeat(200) + "Use code SHOP" + i + " for free shipping, expires Friday.",
+      codes: ["SHOP" + i],
+    }));
+    const shown = browserEvidence(pages);
+    expect(shown.length).toBeLessThanOrEqual(16000);
+    expect(shown).not.toContain("Unrelated navigation");
+    for (const page of pages) {
+      expect(shown).toContain(page.url + ">>>");
+      expect(shown).toContain(page.codes[0] + " for free shipping, expires Friday.");
+    }
+  });
+
+  it("omits unrelated pages and retains offers the local parser missed", () => {
+    expect(browserEvidence([{ url: "https://example.test", text: "Sign in to continue", codes: [] }])).toBe("");
+    expect(browserEvidence([{ url: "https://example.test", text: "Get 15% with SUNNY", codes: [] }])).toContain("SUNNY");
+  });
+});
+
+it("keeps distinct late offers and their dates despite repeated banner codes", () => {
+  const codes = Array.from({ length: 19 }, (_, i) => "DEAL" + (100 + i));
+  const filler = "Terms and exclusions. ".repeat(32);
+  const text = ("Code: DEAL100 " + filler).repeat(20) +
+    codes.map(code => "Promo Code: " + code + " Expires Friday. " + filler).join("\n");
+  const evidence = browserEvidence([{ url: "https://deals.test/", text, codes }]);
+  for (const code of codes.slice(1)) expect(evidence).toContain(code + " Expires Friday.");
+  expect(evidence.length).toBeLessThan(3300);
 });

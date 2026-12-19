@@ -37,12 +37,15 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         description: t.description,
         parameters: t.parameters,
       }));
-      if (req.webSearch) tools.push({ type: "web_search" });
+      const searchBudget = req.webSearch ? req.webSearchMaxUses : undefined;
+      if (req.webSearch) tools.push({ type: "web_search", search_context_size: "low" });
       const body = {
         model: req.model,
         stream: true,
         instructions: req.system,
         max_output_tokens: req.maxTokens,
+        // Web search is our only built-in tool. Local browser functions are separate.
+        max_tool_calls: searchBudget,
         input: openaiInput(req.messages),
         tools: tools.length ? tools : undefined,
         tool_choice: force ? "required" : undefined,
@@ -79,6 +82,7 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
       if (!res.body) throw new ProviderError("openai", "stream_error");
 
       const calls = new Map<string, Call>();
+      let webSearches = 0;
       let usage: { inputTokens: number; outputTokens: number } | undefined;
       events: for await (const raw of readSse(res.body)) {
         const ev = raw as Record<string, any>;
@@ -98,7 +102,10 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
             break;
           case "response.output_item.done":
             if (ev.item?.type === "reasoning") yield { type: "progress", step: { step: "writing" } };
-            if (ev.item?.type === "web_search_call") yield { type: "progress", step: { step: "results" } };
+            if (ev.item?.type === "web_search_call") {
+              if (ev.item.action?.type === "search") webSearches++;
+              yield { type: "progress", step: { step: "results" } };
+            }
             if (ev.item?.type === "web_search_call" && Array.isArray(ev.item.action?.sources)) {
               for (const s of ev.item.action.sources) {
                 if (typeof s?.url === "string") yield { type: "source", url: s.url };
@@ -149,7 +156,7 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         }
       }
       if (!usage) throw new ProviderError("openai", "stream_error");
-      yield { type: "usage", usage };
+      yield { type: "usage", usage: webSearches ? { ...usage, webSearches } : usage };
       yield { type: "done" };
     },
   };
