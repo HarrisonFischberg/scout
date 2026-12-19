@@ -1,14 +1,14 @@
 // Checks App Store screenshots before they are uploaded
-// (docs/app-store-submission.md, "Screenshots"). Sizes are App Store
-// Connect's accepted sizes, checked 2026-10-20 at
+// (docs/app-store-listing.md). Sizes are App Store
+// Connect's accepted sizes, checked 2026-12-16 at
 // https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/
 // Usage: node scripts/check-store-screenshots.mjs [folder]
-// The folder (default build/app-store-screenshots) holds iphone/, ipad/ and
-// mac/, each with 1 to 10 PNG or JPEG files. Prints one line per problem and
-// exits 1 if there is any.
+// By default check the actual release folders, one set per display size.
+// A custom folder can also use the original iphone/, ipad/ and mac/ layout.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { sizes, forDisplay, fileName } from "../store/apple/art-source/gallery.mjs";
 
 /** Accepted width x height per device folder (portrait and landscape). */
 export const SIZES = {
@@ -66,8 +66,41 @@ export function checkDevice(device, files) {
   return problems;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const dir = process.argv[2] ?? "build/app-store-screenshots";
+export function checkGallery(dir) {
+  const problems = [];
+  for (const platform of ["ios", "mac"]) {
+    const path = join(dir, platform, "en-US");
+    let names;
+    try {
+      names = new Set(readdirSync(path).filter((name) => /\.(png|jpe?g)$/i.test(name)));
+    } catch {
+      problems.push("Missing gallery " + path);
+      continue;
+    }
+    for (const display of sizes.filter((d) => (d.dev === "mac") === (platform === "mac"))) {
+      const files = [];
+      for (const shot of forDisplay(display)) {
+        const name = fileName(display, shot);
+        if (!names.delete(name)) {
+          problems.push("Missing " + name);
+          continue;
+        }
+        const buf = readFileSync(join(path, name));
+        const info = imageInfo(buf);
+        const [width, height] = display.px;
+        if (info && (width !== info.width || height !== info.height)) {
+          problems.push(name + " must be " + width + "x" + height);
+        }
+        files.push({ name, buf });
+      }
+      problems.push(...checkDevice(display.dev, files));
+    }
+    for (const name of names) problems.push("Unexpected screenshot " + join(path, name));
+  }
+  return problems;
+}
+
+function checkFolders(dir) {
   const problems = [];
   for (const device of Object.keys(SIZES)) {
     const sub = join(dir, device);
@@ -80,6 +113,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     }
     problems.push(...checkDevice(device, names.map((name) => ({ name, buf: readFileSync(join(sub, name)) }))));
   }
+  return problems;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const dir = process.argv[2] ?? process.env.GALLERY ?? "store/apple/screenshots";
+  const problems = statSync(join(dir, "iphone"), { throwIfNoEntry: false })?.isDirectory()
+    ? checkFolders(dir)
+    : checkGallery(dir);
   for (const p of problems) console.log(p);
   console.log(problems.length ? `${problems.length} problem(s)` : "screenshots ok");
   process.exit(problems.length ? 1 : 0);

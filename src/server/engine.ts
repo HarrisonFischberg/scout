@@ -33,6 +33,7 @@ export interface SharedRef {
 export interface StartRequest {
   message_id: string;
   conv: string;
+  private_tab?: string;
   provider: Provider;
   model: string;
   effort?: Effort;
@@ -89,7 +90,7 @@ export interface EngineDeps {
   provider(p: Provider, model: string): Promise<ProviderClient>;
   /** Tools to offer the model now (src/tools/registry.ts offeredTools). */
   tools(): Promise<ToolSpec[]>;
-  save(entry: { at: number; conv: string; question: string; answer: string; shared: SharedRef[]; sources: SourceRef[]; site?: string; replaces?: string }): Promise<void>;
+  save(entry: { at: number; conv: string; privateTab?: string; question: string; answer: string; shared: SharedRef[]; sources: SourceRef[]; site?: string; replaces?: string }): Promise<void>;
   now(): number;
   /** How long a tool request waits for the panel. Default 2 minutes. */
   toolTimeoutMs?: number;
@@ -371,6 +372,7 @@ export class ScoutServer {
         .save({
           at: this.deps.now(),
           conv: req.conv,
+          ...(req.private_tab !== undefined ? { privateTab: req.private_tab } : {}),
           question: req.display_question ?? req.question,
           answer: (req.answer_prefix ?? "") + full,
           ...(req.site ? { site: req.site } : {}),

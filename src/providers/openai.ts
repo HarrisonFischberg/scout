@@ -36,6 +36,7 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
   };
 
   async function* attempt(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      const force = req.requireTool && req.tools?.length && !req.webSearch && !req.webFetch;
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         type: "function",
         name: t.name,
@@ -50,6 +51,8 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         max_output_tokens: req.maxTokens,
         input: openaiInput(req.messages),
         tools: tools.length ? tools : undefined,
+        tool_choice: force ? "required" : undefined,
+        parallel_tool_calls: force ? false : undefined,
         reasoning: req.effort ? { effort: req.effort } : undefined,
         // The pages each search returned, so a code's page can be checked against them.
         include: req.webSearch ? ["web_search_call.action.sources"] : undefined,
@@ -70,12 +73,20 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
         if (err instanceof ProviderError) throw err;
         throw new ProviderError("openai", "network");
       }
-      if (!res.ok) throw errorFromStatus("openai", res, await errorDetail(res));
+      if (!res.ok) {
+        const detail = await errorDetail(res);
+        // Some models reject forced calls. Retry once with automatic selection
+        // only on a parameter rejection, before receiving any stream events.
+        if (force && res.status === 400 && !req.signal?.aborted && /tool[ _-]?choice|parallel[ _-]?tool|forced tool/i.test(detail ?? "")) {
+          return yield* createOpenAI(cfg).stream({ ...req, requireTool: false });
+        }
+        throw errorFromStatus("openai", res, detail);
+      }
       if (!res.body) throw new ProviderError("openai", "stream_error");
 
       const calls = new Map<string, Call>();
-      let usage: Usage = { inputTokens: 0, outputTokens: 0 };
-      for await (const raw of readSse(res.body)) {
+      let usage: Usage | undefined;
+      events: for await (const raw of readSse(res.body)) {
         const ev = raw as Record<string, any>;
         switch (ev.type) {
           case "response.output_text.delta":
@@ -140,12 +151,15 @@ export function createOpenAI(cfg: ProviderConfig): ProviderClient {
                 ...(cached ? { cacheReadTokens: cached } : {}),
               };
             }
-            break;
+            if (calls.size) throw new ProviderError("openai", "stream_error");
+            break events;
+          case "response.incomplete":
           case "response.failed":
           case "error":
             throw new ProviderError("openai", "stream_error");
         }
       }
+      if (!usage) throw new ProviderError("openai", "stream_error");
       yield { type: "usage", usage };
       yield { type: "done" };
   }

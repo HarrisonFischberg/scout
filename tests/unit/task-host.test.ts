@@ -42,7 +42,7 @@ function scripted(turns: StreamEvent[][]): ProviderClient {
   };
 }
 const act = (actions: unknown[]): StreamEvent => ({ type: "tool_call", id: "a", name: "act", input: { actions } });
-const finish = (summary: string): StreamEvent => ({ type: "tool_call", id: "f", name: "finish", input: { summary } });
+const finish = (summary: string): StreamEvent => ({ type: "tool_call", id: "f", name: "finish", input: { summary, completed: true } });
 
 interface Fake {
   host: TaskHost;
@@ -50,7 +50,7 @@ interface Fake {
   content: ContentRequest[];
   overlay: OverlayRequest[];
   icons: Array<[number, boolean]>;
-  saved: Array<{ conv: string; question: string; answer: string }>;
+  saved: Array<{ conv: string; privateTab?: string; question: string; answer: string }>;
   panelOpens: number;
   posted: Array<Record<string, unknown>>;
   navigated: Array<[number, string]>;
@@ -67,7 +67,7 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
     tab: async (id) => tabs.find((t) => t.id === id) ?? null,
     content: async (_tab, req) => {
       f.content.push(req);
-      if (req.type === "scout:snapshot") return SNAP;
+      if (req.type === "scout:snapshot") return { ...SNAP, url: tabs.find(t => t.id === _tab)?.url ?? SNAP.url };
       if (req.type === "scout:task-probe") {
         const ref = req.target === "focused" ? "e2" : "ref" in req.target ? req.target.ref : "e2";
         const el = SNAP.elements.find((e) => e.ref === ref);
@@ -81,14 +81,14 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
     access: async () => parsePageAccess((await storage.get("pageAccess")).pageAccess),
     admin: async () => [],
     provider: async () => provider,
-    settings: async () => ({ provider: "anthropic", model: "m" }),
+    settings: async () => ({ provider: "anthropic", model: "claude-sonnet-5-5" }),
     log: { add: async () => undefined },
     confirmTimeoutMs: opts.confirmTimeoutMs,
     setIcon: async (tabId, active) => void f.icons.push([tabId, active]),
     openPanel: async () => void f.panelOpens++,
     save: async (e) => {
       if (opts.saveMs) await settle(opts.saveMs);
-      f.saved.push({ conv: e.conv, question: e.question, answer: e.answer });
+      f.saved.push({ conv: e.conv, question: e.question, answer: e.answer, ...(e.privateTab ? { privateTab: e.privateTab } : {}) });
     },
     now: () => Date.now(),
     keepMs: 50,
@@ -100,6 +100,15 @@ function fake(provider: ProviderClient, opts: { tabs?: TabRef[]; access?: Partia
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("task host", () => {
+  it("carries the private tab from either the browser or the panel to the saved result", async () => {
+    for (const fromTab of [true, false]) {
+      const f = fake(scripted([[finish("done")]]), { tabs: [{ id: 2, url: "https://shop.test/", title: "Shop", incognito: fromTab }] });
+      const { task_id } = await f.host.start({ tab_id: 2, conv: "secret", incognito: !fromTab, goal: "read", source: "panel" });
+      await f.host.outcome(task_id);
+      expect(f.saved).toEqual([{ conv: "secret", privateTab: "2", question: "read", answer: "done" }]);
+    }
+  });
+
   it("runs in Private Browsing like in any other tab", async () => {
     const priv = fake(scripted([[finish("x")]]), { tabs: [{ id: 1, url: "https://shop.test/", title: "Shop", incognito: true }] });
     await expect(priv.host.start({ tab_id: 1, goal: "go" })).resolves.toHaveProperty("task_id");
@@ -218,5 +227,55 @@ describe("task host", () => {
     await expect(f.host.start({ tab_id: 1, goal: "again" })).rejects.toThrow("already running");
     f.host.stopForTab(1);
     expect((await f.host.outcome(task_id))?.status).toBe("stopped");
+  });
+});
+
+describe("saved workflow host", () => {
+  const template = { id: "a", revision: "b", name: "Audit", steps: ["First", "Second"], minutes: 5, review: false };
+  const start = { tab_id: 1, goal: "Audit", source: "panel" as const, workflow: { id: "a", revision: "b", start: 0, values: [] } };
+  const verified: StreamEvent = { type: "tool_call", id: "finish", name: "finish", input: { summary: "Confirmed", completed: true } };
+
+  it("shares one saved dollar limit across workflow steps and reports cost on the wire", async () => {
+    const f = fake(scripted([[verified, { type: "usage", usage: { inputTokens: 9000, outputTokens: 1000 } }], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    f.storage.data.scoutMaxUsd = 0.04;
+    f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    const out = await f.host.outcome(task_id);
+    expect(out?.status).toBe("spending_limit");
+    expect(out?.summary).toContain("Step 2");
+    expect(f.posted.find(p => p.kind === "done")?.estimatedUsd).toBeCloseTo(0.028, 8);
+  });
+
+  it("finishes in the worker after the popup closes and emits just one final outcome", async () => {
+    const f = fake(scripted([[verified], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    const close = f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    close();
+    expect(await f.host.outcome(task_id)).toMatchObject({ status: "done", summary: expect.stringContaining("Step 2 of 2") });
+    expect(f.host.status(1).task?.done?.status).toBe("done");
+    expect(f.storage.data.scoutWorkflows).toEqual([template]);
+    expect(f.posted.some((p) => p.kind === "done")).toBe(false);
+  });
+
+  it("requires explicit step success and leaves an interrupted checkpoint without the input or page", async () => {
+    const f = fake(scripted([[{ ...verified, input: { summary: "Unable to finish" } }], [verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    f.host.watch(f.port, 1);
+    const { task_id } = await f.host.start(start);
+    expect((await f.host.outcome(task_id))?.status).toBe("error");
+    expect(f.posted.filter((p) => p.kind === "done")).toHaveLength(1);
+    expect(f.storage.data.scoutWorkflows).toEqual([{ ...template, checkpoint: { phase: "started", index: 0, at: expect.any(Number) } }]);
+  });
+
+  it("rejects chat-initiated, stale and concurrent runs", async () => {
+    const f = fake(scripted([[verified]]));
+    f.storage.data.scoutWorkflows = [template];
+    await expect(f.host.start({ ...start, source: "chat" })).rejects.toThrow();
+    await expect(f.host.start({ ...start, workflow: { ...start.workflow, revision: "previous" } })).rejects.toThrow();
+    const results = await Promise.allSettled([f.host.start(start), f.host.start(start)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await f.host.stopAll();
   });
 });

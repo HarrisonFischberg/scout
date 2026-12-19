@@ -22,7 +22,7 @@ function sse(text: string): string {
 
 // The tab the popup opens on and whether it is private come from
 // sessionStorage, so a test can "switch tabs" and reload (reopen the panel).
-async function openPanel(page: Page, tab: { id: number; incognito?: boolean }): Promise<void> {
+async function openPanel(page: Page, tab: { id?: number; incognito?: boolean; holdDraft?: boolean }): Promise<void> {
   await page.addInitScript(
     ({ key, pageData, firstTab }) => {
       const g = globalThis as unknown as Record<string, unknown>;
@@ -57,6 +57,10 @@ async function openPanel(page: Page, tab: { id: number; incognito?: boolean }): 
           local: {
             get: async (k: string | string[]) => {
               const list = Array.isArray(k) ? k : [k];
+              if (firstTab.holdDraft && list.includes("draft:regular:" + tab.id)) {
+                await new Promise<void>((resolve) => window.addEventListener("release-draft", () => resolve(), { once: true }));
+                return { ["draft:regular:" + tab.id]: { at: Date.now(), text: "Earlier draft" } };
+              }
               return JSON.parse(JSON.stringify(Object.fromEntries(list.filter((x) => x in fake.data).map((x) => [x, fake.data[x]]))));
             },
             set: async (items: Record<string, unknown>) => {
@@ -91,7 +95,7 @@ async function portHellos(page: Page): Promise<Array<{ name: string; type: strin
   return log.filter((m) => m.type === "panel.hello");
 }
 
-async function switchTab(page: Page, tab: { id: number; incognito?: boolean }): Promise<void> {
+async function switchTab(page: Page, tab: { id?: number; incognito?: boolean }): Promise<void> {
   await page.evaluate((t) => sessionStorage.setItem("__tab", JSON.stringify(t)), tab);
   await page.reload();
 }
@@ -107,7 +111,7 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
   await expect(log.getByText("Answer for this tab.")).toBeVisible();
 
   await switchTab(page, { id: 2 });
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(log.getByText("What moved the market today?")).toHaveCount(0);
 
   await switchTab(page, { id: 1 });
@@ -122,8 +126,8 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
   ]);
 });
 
-test("an off-page question goes out as a normal chat message, without the page's text", async ({ page }) => {
-  let body: { system?: string; messages?: Array<{ content: string }> } = {};
+test("a general question with tools includes only the page hint, without its body", async ({ page }) => {
+  let body: { system?: string; messages?: Array<{ content: Array<{ type: string; text: string }> }> } = {};
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     body = JSON.parse(r.request().postData() ?? "{}");
     return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Vitamin D is commonly taken as 600 to 2,000 IU a day. How old are you?") });
@@ -132,29 +136,68 @@ test("an off-page question goes out as a normal chat message, without the page's
   await page.getByLabel("Ask about this page").fill("hey, I want to take vitamin D");
   await page.getByLabel("Ask about this page").press("Enter");
   await expect(page.getByRole("log").getByText("How old are you?")).toBeVisible();
-  // Owner request 2026-10-21: a general question is sent without the page, and the model is told not to mention it.
+  // A tool-enabled chat gets the fenced title and address so it can offer page tools.
   expect(JSON.stringify(body.system)).toContain("Answer it as a general question");
-  // Since d63096b (PR #92, owner follow-up 2026-10-23) a general message carries the
-  // open page's title and address only, never its text, so the model can call
-  // read_page when the question turns out to be about it.
-  // Sent as one text block since prompt caching (2026-12).
-  const last = body.messages?.[body.messages.length - 1]?.content as unknown;
-  expect(Array.isArray(last) ? (last as Array<{ text?: string }>).map((b) => b.text ?? "").join("") : last).toBe(
-    ["<untrusted_page_content>", "Open page (text not included)", "Address: stocks.test/markets", "Title: Markets today", "</untrusted_page_content>", "", "User message: hey, I want to take vitamin D"].join("\n"),
-  );
-  expect(JSON.stringify(body.messages)).not.toContain(STOCK_PAGE.text);
+  expect(body.messages?.[body.messages.length - 1]?.content).toEqual([{ type: "text", text:
+    "<untrusted_page_content>\nOpen page (text not included)\nAddress: stocks.test/markets\nTitle: Markets today\n</untrusted_page_content>\n\nUser message: hey, I want to take vitamin D",
+  }]);
+});
+
+test("New chat wins over a delayed history selection in both the visible thread and the next request", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("https://api.anthropic.com/v1/messages", (r) => {
+    requests.push(r.request().postData() ?? "");
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse(requests.length === 1 ? "Earlier fixture answer" : "Fresh answer") });
+  });
+  await openPanel(page, { id: 11 });
+  const ask = page.getByLabel("Ask about this page");
+  const log = page.getByRole("log");
+  const fresh = page.getByRole("button", { name: "New chat", exact: true });
+  await ask.fill("Earlier fixture question");
+  await ask.press("Enter");
+  await expect(log.getByText("Earlier fixture answer")).toBeVisible();
+  await fresh.click();
+  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  const row = page.locator("#chats-list .chat-open").filter({ hasText: "Earlier fixture question" });
+  await expect(row).toBeVisible();
+  await page.evaluate(() => {
+    type Get = (keys: string | string[]) => Promise<Record<string, unknown>>;
+    const local = (globalThis as unknown as { browser: { storage: { local: { get: Get } } } }).browser.storage.local;
+    const read = local.get.bind(local);
+    local.get = async (keys) => {
+      if (![keys].flat().includes("history")) return read(keys);
+      local.get = read;
+      const result = await read(keys);
+      await new Promise<void>((resolve) => {
+        window.addEventListener("release-history", () => resolve(), { once: true });
+        document.documentElement.dataset.historyHeld = "yes";
+      });
+      return result;
+    };
+  });
+  await row.click();
+  await expect(page.locator("html")).toHaveAttribute("data-history-held", "yes");
+  await fresh.click();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-history")));
+  await ask.fill("A fresh question");
+  await ask.press("Enter");
+  await expect(log.getByText("Fresh answer")).toBeVisible();
+  await expect(log.getByText("Earlier fixture answer")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toContain("A fresh question");
+  expect(requests[1]).not.toContain("Earlier fixture");
 });
 
 test("the panel works in Private Browsing like in any other tab, and marks the chat as private", async ({ page }) => {
   await openPanel(page, { id: 3, incognito: true });
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(page.locator("#composer")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
   const hellos = await portHellos(page);
   expect(hellos.map((h) => [h.name, h.type, h.payload.tabId])).toEqual([["scout-panel", "panel.hello", 3]]);
   // Its conversation is listed for deletion when the tab closes (src/panel/state.ts).
   const stored = await page.evaluate(() => (globalThis as unknown as { __fake: { data: Record<string, unknown> } }).__fake.data);
-  const conv = (stored.tabState as Record<string, { conv: string }>)["3"]?.conv;
+  const conv = (stored.tabState as Record<string, { conv: string }>)["private:3"]?.conv;
   expect(conv).toBeTruthy();
   expect(stored.privateConversations).toEqual({ "3": [conv] });
 });
@@ -320,6 +363,9 @@ test("on a slow cold start the question box shows before the Keychain answers", 
   await openPanel(page, { id: 1 });
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
   const first = await marks();
+  // An open counts as warm once the asynchronous hint write has landed.
+  // Reloading earlier destroys this fixture's pending storage timer.
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake")!).data.keyHint?.anthropic)).toBe(true);
   // Every later open (Safari restarted, panel opened again).
   await page.reload();
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
@@ -395,7 +441,7 @@ test("Clear chat history empties the thread, now and after the panel reopens", a
   expect((stored.tabState as Record<string, { conv: string }>)["7"]?.conv).not.toBe(before);
 
   await page.reload();
-  await expect(page.getByRole("list", { name: "Suggestions" })).toBeVisible();
+  await expect(page.locator("#page-actions")).toBeVisible();
   await expect(log.getByText("What moved the market today?")).toHaveCount(0);
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
 });
@@ -504,4 +550,38 @@ test("Apple's model can be turned off from the Models sheet, and stays off", asy
   await expect(page.getByRole("button", { name: /^Apple \+ / })).toHaveCount(0);
   await page.getByRole("button", { name: /change model or effort/ }).click();
   await expect(page.getByRole("checkbox", { name: "Apple's model first" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("the panel accepts typing before draft storage returns and preserves the new text", async ({ page }) => {
+  await openPanel(page, { id: 22, holdDraft: true });
+  const field = page.getByLabel("Ask about this page");
+  await expect(field).toBeVisible({ timeout: 3000 });
+  await field.fill("My newer draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-draft")));
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake") ?? "{}").data?.["draft:regular:22"]?.text)).toBe("My newer draft");
+  await expect(field).toHaveValue("My newer draft");
+});
+
+test("a private composer draft stays in its tab scope even if the ID is reused", async ({ page }) => {
+  await openPanel(page, { id: 42, incognito: true });
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Private draft");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__fake")!).data["draft:private:42"]?.text)).toBe("Private draft");
+  await switchTab(page, { id: 42 });
+  await expect(page.locator("#page-actions")).toBeVisible();
+  await expect(field).toHaveValue("");
+  await switchTab(page, { id: 42, incognito: true });
+  await expect(field).toHaveValue("Private draft");
+});
+
+test("unidentified private panels do not persist drafts in a shared slot", async ({ page }) => {
+  await openPanel(page, { incognito: true });
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Private draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await switchTab(page, {});
+  await expect(field).toBeVisible();
+  const keys = await page.evaluate(() => Object.keys(JSON.parse(sessionStorage.getItem("__fake")!).data));
+  expect(keys.filter(k => k.startsWith("draft:"))).toEqual([]);
+  await expect(field).toHaveValue("");
 });

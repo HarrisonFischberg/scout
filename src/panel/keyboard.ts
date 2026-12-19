@@ -56,13 +56,19 @@ export interface KeyboardWindow {
 export function fitAboveKeyboard(
   win: KeyboardWindow,
   view: ViewportLike,
-  body: { style: { height: string } },
+  body: { style: { height: string; setProperty?(name: string, value: string): void }; toggleAttribute?(name: string, force: boolean): boolean },
   typing: () => boolean = () => true,
 ): () => void {
   const update = (): void => {
-    const height = typing() ? keyboardHeight(win.innerHeight, view) : null;
+    const editing = typing();
+    const height = editing ? keyboardHeight(win.innerHeight, view) : null;
     const next = height === null ? "" : `${height}px`;
-    if (body.style.height !== next) body.style.height = next;
+    if (body.style.height !== next) {
+      body.style.height = next;
+      body.style.setProperty?.("--sheet-height", next);
+    }
+    // In landscape the keyboard can leave less than one row of actions.
+    body.toggleAttribute?.("data-short-keyboard", editing && (height ?? win.innerHeight) < 320);
     // WebKit may scroll the page to reveal the focused field; with the body
     // now the visible size that scroll would push the header off the top.
     if (height !== null && view.offsetTop !== 0) win.scrollTo(0, 0);

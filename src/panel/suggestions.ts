@@ -1,7 +1,4 @@
-// Empty-chat suggestions for the page the panel opened on. On a known shopping
-// site the composer lists shopping actions, each marked with the store's own
-// icon; on any other page the general chips in popup.html stay. Pure functions
-// only, so they are unit-tested without a browser.
+// Contextual actions for the active page. Icons are bundled in the panel.
 import { youtubeVideoId } from "../context/youtube";
 import { readsInstagramPost } from "../context/instagram";
 
@@ -14,6 +11,8 @@ export interface ShoppingSite {
 
 export interface Suggestion {
   label: string;
+  short?: string;
+  icon: "compare" | "similar" | "star" | "clock" | "video" | "play" | "write" | "summary" | "verify";
   /** The question sent to the chat. */
   prompt: string;
 }
@@ -64,19 +63,19 @@ export function shoppingSite(url: string | undefined): ShoppingSite | null {
 /** Shopping actions, in the order the panel lists them. */
 export const SHOPPING_SUGGESTIONS: readonly Suggestion[] = [
   {
-    label: "Compare prices across sites",
+    icon: "compare", label: "Compare prices across sites", short: "Compare prices",
     prompt:
       "Compare the price of the product on this page across other major stores. List each store with its current price and a link, " +
       "say which is cheapest including shipping where you can tell, and note anything that makes the offers differ (seller, condition, size or model).",
   },
   {
-    label: "Find similar products",
+    icon: "similar", label: "Find similar products", short: "Find similar",
     prompt:
       "Find 3 to 5 products similar to the one on this page, from this store or others. For each, give the name, price, a link, " +
       "and one line on how it differs from this one.",
   },
   {
-    label: "Summarize product reviews",
+    icon: "star", label: "Summarize product reviews", short: "Reviews",
     prompt:
       "Summarize the customer reviews for the product on this page: the overall rating and how many reviews, what people like most, " +
       "the most common complaints, and who it suits. Say if the reviews shown on the page are too few to judge.",
@@ -112,22 +111,22 @@ export const VIDEO_SUMMARY_PROMPT =
  */
 export const VIDEO_SUGGESTIONS: readonly Suggestion[] = [
   {
-    label: "Key points with timestamps",
+    icon: "clock", label: "Key points with timestamps", short: "Timestamps",
     prompt:
       "Give the key points of this video. Start with a one-sentence TL;DR. Then a heading \"Key points\" with 3 to 7 bullet points, " +
       "each one standalone insight in one short sentence, ending with the time it is discussed, like [4:05]. " +
       "If the video is longer than 10 minutes, add a heading \"Timeline\" with one short line per main topic, each starting with its time. " +
       "Use only what the video says. No introduction and no closing line.",
   },
-  { label: "Summarize the video", prompt: VIDEO_SUMMARY_PROMPT },
+  { icon: "video", label: "Summarize the video", short: "Video summary", prompt: VIDEO_SUMMARY_PROMPT },
   {
-    label: "Is it worth watching?",
+    icon: "play", label: "Is it worth watching?", short: "Worth watching?",
     prompt:
       "Is this video worth watching? Give a one-line verdict (watch, skim or skip) and why, say who it is for, " +
       "and list the parts most worth watching with their times, like [4:05]. Say so if the title promises something the video does not deliver.",
   },
   {
-    label: "Write a post about it",
+    icon: "write", label: "Write a post about it", short: "Write a post",
     prompt:
       "Write a short social media post about this video, under 280 characters, in plain words, on what is most useful or interesting in it. " +
       "At most two hashtags. Put the video's address on its own line after the post.",
@@ -156,21 +155,21 @@ export const INSTAGRAM_SUMMARY_PROMPT =
 
 /** Starters on an Instagram post, reel, story or the feed. */
 export const INSTAGRAM_SUGGESTIONS: readonly Suggestion[] = [
-  { label: "Summarize this post", prompt: INSTAGRAM_SUMMARY_PROMPT },
+  { icon: "summary", label: "Summarize this post", short: "Summarize", prompt: INSTAGRAM_SUMMARY_PROMPT },
   {
-    label: "What happens in it?",
+    icon: "play", label: "What happens in it?", short: "What happens?",
     prompt:
       "Describe what happens in this Instagram post, picture by picture in order: the setting, people, objects, actions, and any text on screen. " +
       "Don't identify anyone from their face; name people only when the post names or tags them. Say what the pictures can't show, such as speech or music, instead of guessing.",
   },
   {
-    label: "Is it true?",
+    icon: "verify", label: "Is it true?",
     prompt:
       "Fact-check this Instagram post. List each claim it makes in the caption, the text on screen or the pictures, and for each say whether it is true, false, misleading or unclear, with a source. " +
       "Say if the post looks like an ad or a sponsored post.",
   },
   {
-    label: "Find what's shown",
+    icon: "similar", label: "Find what's shown", short: "Find products",
     prompt:
       "Identify the products, places, food, music and brands shown or tagged in this Instagram post, and where to find or buy them, with links. " +
       "Don't identify anyone from their face; name people only when the post names or tags them. Say which items you are unsure of.",

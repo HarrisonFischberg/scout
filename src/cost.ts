@@ -49,16 +49,20 @@ const WEB_SEARCH_USD = 10 / 1000;
 // Same sources, "Prompt caching": a cache read is 0.1x the input price unless
 // the row says otherwise; a write (5-minute lifetime, the only one Scout uses) 1.25x.
 const CACHE_READ = 0.1;
-const CACHE_WRITE = 1.25;
+export const CACHE_WRITE = 1.25;
 
 /** The price row for a model ID; dated snapshot IDs (…-20251001) use their model's row. */
-function priceFor(model: string): ModelPrice | undefined {
+export function priceFor(model: string): ModelPrice | undefined {
   return PRICES[model] ?? PRICES[model.replace(/-\d{8}$/, "")];
 }
 
 export function estimateCostUsd(model: string, usage: Usage): number | null {
   const base = priceFor(model);
   if (!base) return null;
+  return costAtRates(base, usage);
+}
+
+export function costAtRates(base: ModelPrice, usage: Usage): number {
   // inputTokens is the whole prompt (cached parts included), as the long-prompt rate counts it.
   const long = base.longPrompt && usage.inputTokens > base.longPrompt.overInputTokens ? base.longPrompt : undefined;
   const price: ModelPrice = long ?? base;
@@ -72,7 +76,7 @@ export function estimateCostUsd(model: string, usage: Usage): number | null {
   );
 }
 
-function formatUsd(usd: number): string {
+export function formatUsd(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd < 0.0001) return "<$0.0001";
   return "$" + usd.toFixed(usd < 1 ? 4 : 2);

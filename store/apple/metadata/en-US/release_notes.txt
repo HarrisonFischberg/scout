@@ -1,0 +1,1 @@
+Scout now handles delayed responses from Safari more reliably. Stopping and restarting dictation no longer lets an earlier request interrupt the new one.

@@ -113,10 +113,10 @@ export class Diagnostics {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  async load(): Promise<void> {
+  async load(snapshot?: Record<string, unknown>): Promise<void> {
     if (!this.store) return;
     try {
-      const got = parseStored((await this.store.get(DIAG_KEY))[DIAG_KEY]);
+      const got = parseStored((snapshot ?? await this.store.get(DIAG_KEY))[DIAG_KEY]);
       this.epoch = got.epoch;
       this.all = got.runs;
       this.nextId = got.nextId;

@@ -61,7 +61,7 @@ test("opens in Glasshouse, with its greeting and only the two starters", async (
   await openPopup(page);
   expect(await look(page)).toBe("glasshouse");
   await expect(page.locator("#greeting")).toHaveText(/Ask Scout anything/);
-  await expect(page.locator("#starters button:visible")).toHaveText([/Summarize this page/, /Explain the key points/]);
+  await expect(page.locator("#starters button:visible")).toHaveText(["Summarize", "Key points"]);
 });
 
 test("Settings > Look switches at once, is saved, and is kept on the next open", async ({ page }) => {
@@ -114,18 +114,13 @@ test("every look shows only Summarize and Explain, each on one line, with nothin
     const page = await browser.newPage({ viewport: { width: 393, height: 390 }, hasTouch: true, isMobile: true });
     await openPopup(page, { look: id });
     await expect.poll(() => look(page)).toBe(id);
-    await expect(page.locator("#starters button:visible")).toHaveText([/Summarize this page/, /Explain the key points/]);
+    await expect(page.locator("#starters button:visible")).toHaveText(["Summarize", "Key points"]);
     const boxes = await page.locator("#starters button:visible").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
     for (const h of boxes) expect(h, id).toBeLessThanOrEqual(44);
-    // The little car stays on a short sheet, above the title and clear of the starters (owner 2026-10-19).
+    await expect(page.locator("#page-actions")).toBeVisible();
     const car = (await page.locator("#empty .scout-mark").boundingBox())!;
-    expect(car.height, id).toBeLessThanOrEqual(40);
-    const first = (await page.locator("#starters button:visible").first().boundingBox())!;
-    expect(car.y + car.height, id).toBeLessThanOrEqual(first.y);
-    // Bottom left, just above the starters (owner 2026-10-19).
-    expect(car.x, id).toBeLessThan(40);
-    expect(first.y - (car.y + car.height), id).toBeLessThan(120);
-    await expect(page.locator("#greeting-sub")).toBeHidden();
+    expect(Math.abs(car.x + car.width / 2 - 393 / 2), id).toBeLessThan(2);
+    expect(car.y + car.height, id).toBeLessThan((await page.locator("#page-actions").boundingBox())!.y);
     await page.close();
   }
 });
@@ -138,11 +133,12 @@ test.describe("iPhone", () => {
     expect(await look(page)).toBe("glasshouse");
     await expect(page.locator("#greeting")).toHaveText("Ask Scout anything");
     await expect(page.locator("#greeting-sub")).toBeHidden();
-    await expect(page.locator("#question")).toHaveAttribute("placeholder", "What can Scout help with today?");
-    // The little car sits above the title; nothing else in the box but the hint.
+    await expect(page.locator("#question")).toHaveAttribute("placeholder", "Ask anything…");
+    await expect(page.locator("#page-domain")).toHaveText("news.test");
+    await expect(page.locator("#page-actions")).toBeVisible();
     const car = page.locator("#empty .scout-mark");
     await expect(car).toBeVisible();
-    expect((await car.boundingBox())!.y).toBeLessThan((await page.locator("#greeting").boundingBox())!.y);
+    expect((await car.boundingBox())!.y).toBeLessThan((await page.locator("#page-tools").boundingBox())!.y);
   });
 
   test("the car and title stay put when a status line shows (mic, New chat)", async ({ page }) => {
@@ -176,7 +172,7 @@ test.describe("iPhone", () => {
 test("Mac opens in Glasshouse too, with the same hint and the little car over the title", async ({ page }) => {
   await openPopup(page);
   expect(await look(page)).toBe("glasshouse");
-  await expect(page.locator("#question")).toHaveAttribute("placeholder", "What can Scout help with today?");
+  await expect(page.locator("#question")).toHaveAttribute("placeholder", "Ask anything…");
   await expect(page.locator("#empty .scout-mark")).toBeVisible();
   await expect(page.locator("#greeting")).toHaveText("Ask Scout anything");
 });

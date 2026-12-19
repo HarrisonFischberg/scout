@@ -52,6 +52,14 @@ struct KeychainStore {
         guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
     }
 
+    /// Setup only needs presence. Avoid copying the provider secret into memory.
+    func contains(account: String) throws -> Bool {
+        let status = SecItemCopyMatching(query(account: account) as CFDictionary, nil)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+        return true
+    }
+
     func get(account: String) throws -> String? {
         var q = query(account: account)
         q[kSecReturnData as String] = true

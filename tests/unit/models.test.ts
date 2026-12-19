@@ -139,7 +139,8 @@ describe("effort", () => {
     const bodies: Array<Record<string, unknown>> = [];
     const capture: FetchLike = async (_url, init) => {
       bodies.push(JSON.parse(String(init.body)));
-      return new Response("", { status: 200, headers: { "content-type": "text/event-stream" } });
+      const type = String(_url).includes("anthropic") ? "message_stop" : "response.completed";
+      return new Response("data: " + JSON.stringify({ type }) + "\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
     };
     const req = { model: "m", messages: [{ role: "user" as const, content: "hi" }], maxTokens: 64 };
     for (const id of ["anthropic", "openai"] as const) {

@@ -25,7 +25,7 @@ export const POLL_MS = 250;
 // from module scope.
 
 /** Page side: starts a recognizer. Returns "ok" or an error code. */
-export function pageListenStart(lang: string): string {
+export function pageListenStart(lang: string, token: string, generation?: number): string {
   const g = globalThis as unknown as Record<string, unknown>;
   type Rec = {
     lang: string;
@@ -40,6 +40,12 @@ export function pageListenStart(lang: string): string {
     stop(): void;
     abort(): void;
   };
+  // Safari can execute injected calls out of order. Keep only a numeric
+  // watermark after teardown so a delayed start cannot reopen the mic.
+  if (generation !== undefined) {
+    if (generation <= Number(g.__scoutListenGeneration ?? 0)) return "aborted";
+    g.__scoutListenGeneration = generation;
+  }
   const old = g.__scoutListen as { rec?: Rec } | undefined;
   try {
     old?.rec?.abort();
@@ -48,7 +54,8 @@ export function pageListenStart(lang: string): string {
   }
   const C = (g.SpeechRecognition ?? g.webkitSpeechRecognition) as (new () => Rec) | undefined;
   if (!C) return "unsupported";
-  const s: { text: string; final: boolean; started: boolean; ended: boolean; error?: string; rec?: Rec } = {
+  const s: { token: string; text: string; final: boolean; started: boolean; ended: boolean; error?: string; rec?: Rec } = {
+    token,
     text: "",
     final: false,
     started: false,
@@ -90,25 +97,33 @@ export function pageListenStart(lang: string): string {
   try {
     rec.start();
   } catch {
+    delete g.__scoutListen;
     return "not-allowed";
   }
   return "ok";
 }
 
 /** Page side: what has been heard so far, or null when no listening is set up (the page reloaded). */
-export function pageListenPoll(): PageListenState | null {
-  const s = (globalThis as unknown as Record<string, unknown>).__scoutListen as PageListenState | undefined;
-  if (!s) return null;
+export function pageListenPoll(token: string): PageListenState | null {
+  const g = globalThis as unknown as Record<string, unknown>;
+  const s = g.__scoutListen as (PageListenState & { token: string }) | undefined;
+  if (!s || s.token !== token) return null;
   // No object spread: a lowered build would call a helper the page doesn't have.
   const out: PageListenState = { text: s.text, final: s.final, started: s.started, ended: s.ended };
   if (s.error) out.error = s.error;
+  // Return the final snapshot once without leaving a transcript in the tab.
+  if (s.ended) delete g.__scoutListen;
   return out;
 }
 
 /** Page side: stops (keeps the text) or aborts, and forgets the recognizer once ended. */
-export function pageListenStop(abort: boolean): void {
+export function pageListenStop(abort: boolean, token: string, generation?: number): void {
   const g = globalThis as unknown as Record<string, unknown>;
-  const s = g.__scoutListen as { rec?: { stop(): void; abort(): void } } | undefined;
+  if (generation !== undefined && generation > Number(g.__scoutListenGeneration ?? 0)) {
+    g.__scoutListenGeneration = generation;
+  }
+  const s = g.__scoutListen as { token: string; rec?: { stop(): void; abort(): void } } | undefined;
+  if (!s || s.token !== token) return;
   try {
     if (abort) s?.rec?.abort();
     else s?.rec?.stop();
@@ -118,9 +133,16 @@ export function pageListenStop(abort: boolean): void {
   if (abort) delete g.__scoutListen;
 }
 
+// Different listener instances can target the same tab. Use the panel
+// creation time plus monotonic elapsed time, breaking ties within a tick.
+let lastGeneration = 0;
+
 /** Listens through the web page; same shape as Listener in voice.ts. */
 export class PageListener {
   private session = 0;
+  private token = "";
+  private generation = 0;
+  private pollDeadline: ReturnType<typeof setTimeout> | undefined;
   private handlers: ListenHandlers | null = null;
   private poller: ReturnType<typeof setInterval> | undefined;
   private deadline: ReturnType<typeof setTimeout> | undefined;
@@ -136,14 +158,28 @@ export class PageListener {
   start(handlers: ListenHandlers): void {
     this.cancel();
     const session = ++this.session;
+    const token = crypto.randomUUID();
+    const generation = Math.max(lastGeneration + 1, Math.floor((performance.timeOrigin + performance.now()) * 1000));
+    lastGeneration = generation;
+    this.generation = generation;
+    this.token = token;
     this.handlers = handlers;
     this.lastText = "";
     this.deadline = setTimeout(() => this.end(session, "no-start", true), this.startTimeoutMs);
-    void this.run(pageListenStart, [this.lang]).then(
+    void this.run(pageListenStart, [this.lang, token, generation]).then(
       (code) => {
-        if (session !== this.session) return;
+        // A delayed start can resolve after the deadline has cleared the listener.
+        if (session !== this.session || !this.handlers) {
+          if (code === "ok") void this.run(pageListenStop, [true, token, generation]).catch(() => undefined);
+          return;
+        }
         if (code !== "ok") return this.end(session, typeof code === "string" ? code : "page-unavailable", false);
-        this.poller = setInterval(() => void this.poll(session), POLL_MS);
+        // Keep replies ordered, including the last poll which consumes the final text.
+        this.poller = setInterval(() => {
+          if (this.pollDeadline !== undefined) return;
+          this.pollDeadline = setTimeout(() => this.end(session, "page-unavailable", true), PAGE_START_TIMEOUT_MS);
+          void this.poll(session);
+        }, POLL_MS);
       },
       () => this.end(session, "page-unavailable", false),
     );
@@ -152,12 +188,14 @@ export class PageListener {
   private async poll(session: number): Promise<void> {
     let s: PageListenState | null | undefined;
     try {
-      s = await this.run(pageListenPoll, []);
+      s = await this.run(pageListenPoll, [this.token]);
     } catch {
       s = undefined;
     }
     if (session !== this.session || !this.handlers) return;
-    if (!s || typeof s !== "object") return this.end(session, "page-unavailable", false);
+    clearTimeout(this.pollDeadline);
+    this.pollDeadline = undefined;
+    if (!s || typeof s !== "object") return this.end(session, "page-unavailable", true);
     if (s.started && this.deadline !== undefined && !this.stopping) {
       clearTimeout(this.deadline);
       this.deadline = undefined;
@@ -174,13 +212,15 @@ export class PageListener {
     if (session !== this.session || !this.handlers) return;
     const handlers = this.handlers;
     this.clear();
-    if (abort) void this.run(pageListenStop, [true]).catch(() => undefined);
+    if (abort) void this.run(pageListenStop, [true, this.token, this.generation]).catch(() => undefined);
     handlers.onEnd(error);
   }
 
   private clear(): void {
     if (this.poller !== undefined) clearInterval(this.poller);
     if (this.deadline !== undefined) clearTimeout(this.deadline);
+    clearTimeout(this.pollDeadline);
+    this.pollDeadline = undefined;
     this.poller = this.deadline = undefined;
     this.handlers = null;
     this.stopping = false;
@@ -191,7 +231,7 @@ export class PageListener {
     if (!this.handlers) return;
     const session = this.session;
     this.stopping = true;
-    void this.run(pageListenStop, [false]).catch(() => undefined);
+    void this.run(pageListenStop, [false, this.token, this.generation]).catch(() => undefined);
     if (this.deadline !== undefined) clearTimeout(this.deadline);
     // The next poll normally sees the end; if the page never answers, end anyway.
     this.deadline = setTimeout(() => this.end(session, undefined, true), END_GRACE_MS + POLL_MS);
@@ -202,6 +242,6 @@ export class PageListener {
     if (!this.handlers) return;
     this.session++;
     this.clear();
-    void this.run(pageListenStop, [true]).catch(() => undefined);
+    void this.run(pageListenStop, [true, this.token, this.generation]).catch(() => undefined);
   }
 }

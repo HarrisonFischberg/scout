@@ -51,6 +51,19 @@ final class HostAppAccessibilityUITests: XCTestCase {
         add(shot)
     }
 
+    func testChosenChatOpensDirectlyAndShowsSettings() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat.chosen", "YES", "-UITestNoAppleModel", "YES", "-UITestColorScheme", "dark"]
+        app.launch()
+        let chat = app.webViews.firstMatch
+        let settings = chat.descendants(matching: .any)["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Set up Scout AI Assistant"].exists)
+        attachScreenshot("ios-chat-dark")
+        settings.tap()
+        XCTAssertTrue(chat.buttons["Close"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testSetupScreenAuditLight() throws {
         let app = launch(.light)
         attachScreenshot("T006-ios-setup-light")

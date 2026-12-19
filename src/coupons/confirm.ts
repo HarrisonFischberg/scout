@@ -162,7 +162,9 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
     trace("coupons:confirm result missing");
     return { result: "missing", refused };
   }
-  const floor = tester.baseline - tinySaving(tester.baseline);
+  const baseline = tester.baseline;
+  if (baseline === null) return notChecked("unreadable");
+  const floor = baseline - tinySaving(baseline);
   // One code into the checkout's coupon box: the total it gives there, or the store's words when it said no.
   const put = async (code: string): Promise<{ total: number } | { total: null; message?: string; said: boolean }> => {
     const before = await page.snapshot().catch(() => null);
@@ -192,7 +194,7 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
   const done = async (code: string | null): Promise<void> => void (await tester.finish(code).catch(() => undefined));
   const saved = async (code: string, total: number): Promise<number> => {
     const line = tester.discount ? await tester.discount(code).catch(() => null) : null;
-    return line ?? Math.round((tester.baseline - total) * 100) / 100;
+    return line ?? Math.round((baseline - total) * 100) / 100;
   };
 
   if (input.stopped()) return notChecked("stopped");
@@ -202,7 +204,7 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
     const saving = await saved(best.code, first.total);
     await done(best.code);
     trace("coupons:confirm result reapplied");
-    return { result: "reapplied", refused, code: best.code, origin: best.origin, saving, baseline: tester.baseline };
+    return { result: "reapplied", refused, code: best.code, origin: best.origin, saving, baseline };
   }
   // The store's refusal, at the first read or after Apply, is what sends the run to the next code.
   const said = first.said || read.state === "refused";
@@ -226,7 +228,7 @@ export async function confirmAtCheckout(input: ConfirmInput): Promise<CheckoutCh
       const saving = await saved(other.code, r.total);
       await done(other.code);
       trace("coupons:confirm result replaced");
-      return { result: "replaced", refused, code: other.code, origin: other.origin, saving, baseline: tester.baseline };
+      return { result: "replaced", refused, code: other.code, origin: other.origin, saving, baseline };
     }
     refused.push({ code: other.code, ...(r.message ? { message: r.message } : {}) });
   }

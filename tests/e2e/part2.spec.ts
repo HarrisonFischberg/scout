@@ -363,8 +363,9 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
   await bad.click();
   await expect(good).toHaveAttribute("aria-pressed", "false");
   await expect(bad).toHaveAttribute("aria-pressed", "true");
-  const ratings = await page.evaluate(() => (globalThis as unknown as { __store: Record<string, unknown> }).__store.ratings);
-  expect(Object.values(ratings as Record<string, string>)).toEqual(["down"]);
+  await expect.poll(() => page.evaluate(() =>
+    Object.values((globalThis as unknown as { __store: { ratings?: Record<string, string> } }).__store.ratings ?? {})
+  )).toEqual(["down"]);
 
   const toggle = actions.getByRole("button", { name: "1 source" });
   await expect(answer.getByRole("list", { name: "Sources" })).toBeHidden();

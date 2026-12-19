@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildMessages, PAGE_CHAR_BUDGET } from "../../src/chat/prompt";
 import { textOf } from "../../src/providers/types";
-import { shareBudget } from "../../src/chat/tabs";
+import { pageBudgets, shareBudget } from "../../src/chat/tabs";
 
 describe("shareBudget", () => {
   it("splits the budget with the active page first, never over the total", () => {
@@ -29,4 +29,13 @@ describe("buildMessages with extra tabs", () => {
     const content = textOf(buildMessages([], "q", null, extra)[0]?.content ?? "");
     expect(content.match(/<\/untrusted_page_content>/g)).toHaveLength(1);
   });
+});
+
+it("reallocates unused space without raising the overall page limit", () => {
+  expect(pageBudgets([2, 30, 100], 100)).toEqual([2, 30, 68]);
+  expect(pageBudgets([200, 200, 200], 100)).toEqual([50, 25, 25]);
+  expect(pageBudgets([2, 10], 100)).toEqual([2, 10]);
+  const first = { title: "A", url: "https://a.test", text: "short" };
+  const second = { title: "B", url: "https://b.test", text: "x".repeat(PAGE_CHAR_BUDGET - 12) + "detail" };
+  expect(textOf(buildMessages([], "compare", first, [second])[0]!.content)).toContain("detail");
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PRIVATE_CONVS_KEY,
   TAB_STATE_KEY,
@@ -11,6 +11,7 @@ import {
   startNewConversation,
 } from "../../src/panel/state";
 import { toolbarIcon } from "../../src/panel/toolbar";
+import { LOCK_MAX_MS } from "../../src/settings/lock";
 import { appendHistory, loadConversation } from "../../src/settings/settings";
 
 function fakeStorage(initial: Record<string, unknown> = {}) {
@@ -43,6 +44,32 @@ describe("per-tab conversations", () => {
     expect((await loadConversation(s, "7", 3000, b)).map((e) => e.question)).toEqual(["this stock?"]);
   });
 
+  it("private access never adopts or deletes a normal chat even with stale or missing tab IDs", async () => {
+    for (const tab of [42, undefined]) {
+      const s = fakeStorage();
+      const normal = await conversationForTab(s, tab, 100);
+      await appendHistory(s, "7", { conv: normal, question: "ordinary", answer: "a", at: 101 });
+      const priv = await conversationForTab(s, tab, 102, true);
+      expect(priv).not.toBe(normal);
+      expect(await conversationForTab(s, tab, 103)).toBe(normal);
+      if (tab === undefined) {
+        expect(await conversationForTab(s, tab, 104, true)).not.toBe(priv);
+        await clearTabStates(s);
+      } else {
+        await expect(reopenConversation(s, tab, priv, 104)).rejects.toThrow("private chat");
+        await forgetTab(s, tab);
+      }
+      expect(await loadConversation(s, "7", 105, normal)).toHaveLength(1);
+    }
+  });
+
+  it("reuses an old private slot only for its recorded owner", async () => {
+    const s = fakeStorage({ tabState: { "1": { conv: "old", at: 1 } }, privateConversations: { "1": ["old"] } });
+    expect(await conversationForTab(s, 1, 100, true)).toBe("old");
+    expect(await conversationForTab(s, 1, 101)).not.toBe("old");
+    expect(await conversationForTab(s, 1, 102, true)).toBe("old");
+  });
+
   it("New chat replaces only that tab's conversation", async () => {
     const s = fakeStorage();
     const a = await conversationForTab(s, 1, 1000);
@@ -51,6 +78,19 @@ describe("per-tab conversations", () => {
     expect(a2).not.toBe(a);
     expect(await conversationForTab(s, 1, 3000)).toBe(a2);
     expect(await conversationForTab(s, 2, 3000)).toBe(b);
+  });
+
+  it("a delayed branch or menu selection cannot reclaim a closed private conversation", async () => {
+    const s = fakeStorage();
+    const first = await conversationForTab(s, 7, 100, true);
+    const branch = await startNewConversation(s, 7, 200, true, first);
+    expect(await reopenConversation(s, 7, first, 300, true)).toBe(first);
+    await forgetTab(s, 7);
+    const other = await conversationForTab(s, 7, 400, true);
+    await expect(startNewConversation(s, 7, 500, true, first)).rejects.toThrow("private chat");
+    await expect(reopenConversation(s, 7, branch, 600, true)).rejects.toThrow("private chat");
+    expect((await loadTabStates(s))["private:7"]?.conv).toBe(other);
+    expect(s.data[PRIVATE_CONVS_KEY]).toEqual({ "7": [other] });
   });
 
   it("goes back to an earlier conversation on that tab (the Find coupons chip after New chat)", async () => {
@@ -146,6 +186,61 @@ describe("panel and worker changing tab state at once (audit 2026-10-27)", () =>
     const [, b] = await Promise.all([forgetTab(s, 1), conversationForTab(s, 2, 1001, true)]);
     expect(s.data[PRIVATE_CONVS_KEY]).toEqual({ "2": [b] });
     expect(a).not.toBe(b);
+  });
+
+  it("removes private ownership and the matching tab slot in the same write", async () => {
+    const s = fakeStorage();
+    const gone = await conversationForTab(s, 1, 1000, true);
+    const other = await conversationForTab(s, 2, 1001, true);
+    const set = s.set;
+    const slots: unknown[] = [];
+    s.set = async (items) => {
+      await set(items);
+      if (PRIVATE_CONVS_KEY in items) slots.push(s.data[TAB_STATE_KEY]);
+    };
+    await forgetTab(s, 1);
+    expect(gone).not.toBe(other);
+    expect(slots).toEqual([{ "private:2": { conv: other, open: false, at: 1001 } }]);
+  });
+
+  it("a tab timeout while history is still locked cannot erase a newer private tab's marker", async () => {
+    const s = fakeStorage();
+    await conversationForTab(s, 1, 1000, true);
+    let stalled!: () => void, release!: () => void, cleaned!: () => void;
+    const started = new Promise<void>((done) => { stalled = done; });
+    const gate = new Promise<void>((done) => { release = done; });
+    const finished = new Promise<void>((done) => { cleaned = done; });
+    const get = s.get, set = s.set;
+    let first = true;
+    vi.useFakeTimers();
+    try {
+      s.get = async (keys) => {
+        const snapshot = await get(keys);
+        if (first && keys === PRIVATE_CONVS_KEY) vi.advanceTimersByTime(1000);
+        if (first && Array.isArray(keys) && keys.includes("history")) {
+          first = false;
+          stalled();
+          await gate;
+        }
+        return snapshot;
+      };
+      s.set = async (items) => {
+        await set(items);
+        if (PRIVATE_CONVS_KEY in items && !("1" in (items[PRIVATE_CONVS_KEY] as object))) cleaned();
+      };
+      const closed = forgetTab(s, 1).catch((err: unknown) => err);
+      await started;
+      vi.advanceTimersByTime(LOCK_MAX_MS - 1000);
+      expect(await closed).toEqual(new Error("storage lock timed out: tabState"));
+      const next = await conversationForTab(s, 2, 12000, true);
+      release();
+      await finished;
+      expect(s.data[PRIVATE_CONVS_KEY]).toEqual({ "2": [next] });
+      expect((await loadTabStates(s))["private:2"]?.conv).toBe(next);
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
   });
 });
 

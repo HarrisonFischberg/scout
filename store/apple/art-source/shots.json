@@ -1,32 +1,59 @@
 [
- {
-  "name": "1-summary",
-  "s": "dawn",
-  "h1": "The short version of <em>a long page</em>",
-  "p": "Open Scout in Safari and it sums up the article or recipe you're reading."
- },
- {
-  "name": "2-ask",
-  "s": "teal",
-  "h1": "Ask about <em>what you're reading</em>",
-  "p": "Scout answers from the page you're on, like whether a price is fair."
- },
- {
-  "name": "3-scout-mode",
-  "s": "night",
-  "h1": "Scout does <em>the clicking</em>",
-  "p": "Scout mode fills out forms for you and asks before it buys anything."
- },
- {
-  "name": "4-coupons",
-  "s": "sunset",
-  "h1": "Finds coupons <em>and tries them</em>",
-  "p": "At checkout, Scout tries codes in your cart and keeps the one that saves the most."
- },
- {
-  "name": "5-settings",
-  "s": "lake",
-  "h1": "Your key stays <em>in your Keychain</em>",
-  "p": "There's no Scout account, and no ads or tracking. Scout asks before it sends anything to your AI provider."
- }
+  {
+    "name": "1-find",
+    "h1": ["Let Scout", "do the clicking"],
+    "p": "Can’t find a page? Ask Scout to open it for you in Safari.",
+    "sky": ["#061624", "#083642", "#149899", "#9cebd1", "#f7df9b"],
+    "accent": "#91f4de",
+    "seed": 716
+  },
+  {
+    "name": "2-ask",
+    "h1": ["Check the", "fine print"],
+    "p": "Ask about returns, fees or sizing without leaving the page.",
+    "sky": ["#10152c", "#253761", "#526bb4", "#97c5f2", "#ffd2a1"],
+    "accent": "#b6d9ff",
+    "seed": 321
+  },
+  {
+    "name": "3-summary",
+    "h1": ["A long read,", "made short"],
+    "p": "On supported devices, summarize a page with Apple Intelligence.",
+    "sky": ["#091c21", "#123d39", "#3c886e", "#b4d78c", "#f9dc83"],
+    "accent": "#cdf39c",
+    "seed": 54
+  },
+  {
+    "name": "4-coupons",
+    "h1": ["Try coupons", "at checkout"],
+    "p": "Scout tests codes in your cart and keeps the best discount it finds.",
+    "sky": ["#1b1126", "#48243f", "#b14e55", "#ff9372", "#ffdb85"],
+    "accent": "#ffce8d",
+    "seed": 856
+  },
+  {
+    "name": "5-approve",
+    "h1": ["You have", "the final say"],
+    "p": "Review sensitive steps like sending a message. Stop a task at any time.",
+    "sky": ["#160f27", "#342252", "#73539a", "#e4a3c3", "#ffcea6"],
+    "accent": "#f0c4ff",
+    "seed": 985
+  },
+  {
+    "name": "6-workflow",
+    "h1": ["Save a task.", "Run it again."],
+    "p": "Schedule a workflow to run while Safari is open.",
+    "sky": ["#051627", "#093848", "#1d7e96", "#57cdd1", "#fce6a5"],
+    "accent": "#91eef5",
+    "seed": 233
+  },
+  {
+    "name": "7-tabs",
+    "macOnly": true,
+    "h1": ["Compare", "open tabs"],
+    "p": "Choose two pages in Safari and see the differences side by side.",
+    "sky": ["#0c152b", "#24325c", "#5957aa", "#cf99e8", "#ffcd98"],
+    "accent": "#c8bdff",
+    "seed": 2432
+  }
 ]

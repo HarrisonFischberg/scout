@@ -52,7 +52,7 @@ function snapNode(el: Element): SnapNode {
 
 /** The interactive element at or around a node: a click on a label's text hits the control. */
 function interactive(el: Element): Element {
-  return el.closest('a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="switch"], [role="textbox"], [contenteditable=""], [contenteditable="true"]') ?? el;
+  return el.closest('a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="combobox"], [role="switch"], [role="textbox"], [contenteditable=""], [contenteditable="true"]') ?? el;
 }
 
 function describe(el: Element): ProbeResult {
@@ -67,8 +67,9 @@ function describe(el: Element): ProbeResult {
     name: redacted && tag !== "input" ? "" : nameOf(el),
     role: roleOf(el),
     tag,
-    // A <button> in a form submits it unless its type says otherwise, so its type counts too.
-    ...(el instanceof HTMLInputElement || el instanceof HTMLButtonElement ? { type: el.type.toLowerCase() } : {}),
+    // Outside a form even a plain menu button reports type=submit. Only a
+    // form owner (including form="id") gives it native submit behavior.
+    ...(el instanceof HTMLInputElement || el instanceof HTMLButtonElement ? { type: el instanceof HTMLButtonElement && !el.form && !el.hasAttribute("type") ? "button" : el.type.toLowerCase() } : {}),
     ...(el instanceof HTMLAnchorElement ? { href: el.href.slice(0, 200) } : {}),
     ...(redacted ? { redacted: true } : {}),
     // :disabled also covers controls inside a disabled <fieldset> (QA 2026-10-29).
@@ -81,7 +82,11 @@ function describe(el: Element): ProbeResult {
 
 function fire(el: Element, type: string, init: MouseEventInit & { x?: number; y?: number } = {}): boolean {
   const { x, y, ...rest } = init;
-  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, ...rest });
+  const props = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, ...rest };
+  // Menus often check pointerType and isPrimary before opening.
+  const ev = type.startsWith("pointer") && typeof PointerEvent === "function"
+    ? new PointerEvent(type, { ...props, pointerType: "mouse", pointerId: 1, isPrimary: true })
+    : new MouseEvent(type, props);
   return el.dispatchEvent(ev);
 }
 
@@ -151,14 +156,24 @@ export function taskDomPage(refs: Map<string, Element>, win: Window): TaskPage {
         fire(el, "contextmenu", { ...common, button: 2 });
         return true;
       }
-      fire(el, "pointerdown", { ...common, button: 0, buttons: 1 });
-      fire(el, "mousedown", { ...common, button: 0, buttons: 1 });
-      if (el instanceof HTMLElement && typeof el.focus === "function") el.focus({ preventScroll: true });
+      // Canceling pointerdown suppresses compatibility mouse events. A menu
+      // may have moved focus to its items already. Don't take it back.
+      const mouse = fire(el, "pointerdown", { ...common, button: 0, buttons: 1 });
+      if (mouse && fire(el, "mousedown", { ...common, button: 0, buttons: 1 }) && el instanceof HTMLElement) {
+        el.focus({ preventScroll: true });
+      }
       fire(el, "pointerup", { ...common, button: 0 });
-      fire(el, "mouseup", { ...common, button: 0 });
+      if (mouse) fire(el, "mouseup", { ...common, button: 0 });
       // HTMLElement.click() runs the element's activation behavior (links,
       // submit buttons, checkboxes), which a synthetic click event alone does not.
-      if (el instanceof HTMLElement) el.click();
+      // Keep ordinary external links in the tab Scout can observe. Preserve
+      // site click handlers, including preventDefault and SPA routing.
+      if (el instanceof HTMLAnchorElement && el.target.toLowerCase() === "_blank" &&
+          /^https?:$/.test(el.protocol) && !el.hasAttribute("download")) {
+        const target = el.target;
+        el.target = "_self";
+        try { el.click(); } finally { if (el.target === "_self") el.target = target; }
+      } else if (el instanceof HTMLElement) el.click();
       else fire(el, "click", common);
       if (kind === "double_click") {
         fire(el, "mousedown", { ...common, button: 0, buttons: 1, detail: 2 });
@@ -183,9 +198,9 @@ export function taskDomPage(refs: Map<string, Element>, win: Window): TaskPage {
       if (el instanceof HTMLSelectElement) {
         const want = value.trim().toLowerCase();
         const opts = Array.from(el.options);
-        const hit = opts.find((o) => o.value === value) ?? opts.find((o) => o.text.trim().toLowerCase() === want) ?? opts.find((o) => o.value.toLowerCase() === want);
-        if (!hit || hit.disabled) return false;
-        el.value = hit.value;
+        const hit = opts.find((o) => o.label.trim().toLowerCase() === want) ?? opts.find((o) => o.value === value) ?? opts.find((o) => o.value.toLowerCase() === want);
+        if (!hit || hit.matches(":disabled")) return false;
+        el.selectedIndex = hit.index;
         fireInput(el);
         return true;
       }
@@ -218,8 +233,10 @@ export function taskDomPage(refs: Map<string, Element>, win: Window): TaskPage {
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) setValue(el, el.value + key);
       } else if (down && key === "Enter") {
         // Enter in a form field submits the form, as the browser would.
-        const form = el instanceof HTMLInputElement && !(el.type === "textarea") ? el.form : null;
-        if (form) form.requestSubmit?.() ?? form.submit();
+        const form = el instanceof HTMLInputElement ? el.form : null;
+        // requestSubmit returns void, even when validation or a client-side
+        // search handler cancels submission. Never follow it with submit().
+        if (form) HTMLFormElement.prototype.requestSubmit.call(form);
         else if (el instanceof HTMLElement && (el.tagName === "BUTTON" || el.tagName === "A")) el.click();
       } else if (down && key === " " && el instanceof HTMLElement && (el.tagName === "BUTTON" || el.getAttribute("role") === "button" || el.getAttribute("role") === "checkbox")) {
         el.click();

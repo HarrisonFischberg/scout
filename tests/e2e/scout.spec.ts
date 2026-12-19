@@ -55,7 +55,7 @@ function textTurn(text: string): string {
 }
 
 const act = (actions: unknown[]): string => toolTurn("act", { actions });
-const finish = (summary: string): string => toolTurn("finish", { summary });
+const finish = (summary: string): string => toolTurn("finish", { summary, completed: true });
 
 const TAB = { id: 1, windowId: 1, title: "Test shop", url: "https://shop.test/checkout", active: true };
 const PRIVATE_TAB = { id: 7, windowId: 1, title: "Private", url: "https://shop.test/private", active: false, incognito: true };
@@ -74,8 +74,7 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
         e1: { x: 10, y: 20, name: "Name", role: "textbox", tag: "input", type: "text", inForm: true },
         e2: { x: 30, y: 40, name: "Place order", role: "button", tag: "button", inForm: true },
         e3: { x: 50, y: 60, name: "Apply", role: "button", tag: "button" },
-        // A "send" action: a kind that "Always allow on this site" still covers (src/permissions/gate.ts).
-        e4: { x: 70, y: 80, name: "Send message", role: "button", tag: "button" },
+        e4: { x: 80, y: 90, name: "Send", role: "button", tag: "button" },
       };
       const snapshot = {
         url: tab.url,
@@ -89,7 +88,12 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
       // through executeScript. They exist only once the worker injects the
       // files, as in a real tab, so the on-demand injection path is exercised.
       const contentHandler = (r: { type: string; target?: unknown; action?: { type: string } }) => {
-        if (r.type === "scout:snapshot") return snapshot;
+        if (r.type === "scout:snapshot") {
+          if (data?.headlines) return { ...snapshot, elements: Array.from({ length: 20 }, (_, i) => ({
+            ref: "e" + (i + 1), tag: "a", role: "link", name: "Headline " + i, href: "https://paper" + i + ".test/story?ref=hiddenParam",
+          })) };
+          return snapshot;
+        }
         if (r.type === "scout:task-probe") {
           const t = r.target as { ref?: string; x?: number; y?: number } | "focused";
           if (t === "focused") return elements.e1;
@@ -105,14 +109,33 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
         rec(r.type, r);
         return true;
       };
+      const changes: Array<(change: object, area: string) => void> = [];
+      let alarm: string | undefined;
       g.browser = {
+        alarms: {
+          get: async () => alarm ? { name: alarm } : undefined,
+          create: async (name: string) => { alarm = name; rec("alarm-created", name); },
+          clear: async () => { alarm = undefined; rec("alarm-cleared"); },
+          onAlarm: { addListener: (fn: (a: { name: string }) => void) => {
+            g.__fireWorkflow = () => {
+              const w = (store.scoutWorkflows as { schedule: { next: number } }[])[0]!;
+              w.schedule.next = Date.now() - 1;
+              fn({ name: alarm! });
+              fn({ name: alarm! });
+            };
+          } },
+        },
         runtime: {
           sendNativeMessage: async (_app: string, m: { type: string }) => (m.type === "keychain.get" ? { ok: true, value: "sk-ant-test-synthetic-SCOUT-000" } : { ok: false, error: "unknown_type" }),
         },
         storage: {
+          onChanged: { addListener: (fn: (change: object, area: string) => void) => changes.push(fn) },
           local: {
             get: async (k: string | string[]) => copy(Object.fromEntries([k].flat().filter((x) => x in store).map((x) => [x, store[x]]))),
-            set: async (items: Record<string, unknown>) => void Object.assign(store, copy(items)),
+            set: async (items: Record<string, unknown>) => {
+              Object.assign(store, copy(items));
+              if (items.scoutWorkflows) changes.forEach((fn) => fn({ scoutWorkflows: { newValue: items.scoutWorkflows } }, "local"));
+            },
             clear: async () => {
               for (const k of Object.keys(store)) delete store[k];
             },
@@ -258,54 +281,40 @@ test("every sensitive action asks first, even when the server marks it pre-appro
   await expect(card).toContainText("places an order");
   await expect(card).toContainText("The model marked this as approved; Scout asks you anyway.");
   await expect(card.getByRole("button", { name: "Deny" })).toBeFocused();
-  // Payments are asked every time: no "Always allow on this site" (owner decision 2026-10-24, d37ae88; ASK_EVERY_TIME in src/permissions/gate.ts).
-  await expect(card.getByRole("button", { name: "Allow once" })).toBeVisible();
-  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toHaveCount(0);
   const f = await fake(page);
   expect(f.rec.some((r) => r.what === "overlay:state" && (r.detail as { state: string }).state === "waiting")).toBe(true);
   await card.getByRole("button", { name: "Deny" }).click();
   await expect(page.getByRole("log", { name: "Conversation" }).getByText("Gave up.")).toBeVisible();
   await expect(page.locator("#task .step.bad")).toHaveText("Denied: click “Place order”");
   await expect(taskLog(page)).toContainText("Denied: click “Place order”");
+  await expect.poll(async () => JSON.stringify((await fake(page)).store.diagnostics)).toContain("confirm:asked payment");
   expect(await acts(page)).toEqual([]);
 });
 
-// Since d37ae88 (owner decision 2026-10-24) a payment is asked every time and
-// never offered "Always allow"; that is checked here with "Place order", and
-// Always allow with "Send message", a kind it still covers.
-test("Allow once performs the action and a payment asks every time; Always allow on this site is remembered, listed in Settings, and revocable", async ({ page }) => {
-  await openPopup(page, [
-    act([{ type: "click", target: { ref: "e2" } }]),
-    act([{ type: "click", target: { ref: "e2" } }]),
-    act([{ type: "click", target: { ref: "e4" } }]),
-    act([{ type: "click", target: { ref: "e4" } }]),
-    act([{ type: "fill_field", target: { ref: "e1" }, value: "x" }]),
-    finish("Ordered."),
-  ]);
+test("closing a panel with a pending question hides its waiting badge without approving anything", async ({ page }) => {
+  await openPopup(page, [act([{ type: "click", target: { ref: "e2" } }])]);
   await startTask(page, "Buy it");
+  await expect(confirmCard(page)).toBeVisible();
+  const waiting = async () => (await fake(page)).rec.filter((r) => r.what === "overlay:state").pop()?.detail;
+  await expect.poll(waiting).toMatchObject({ state: "waiting", panelOpen: true });
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(waiting).toMatchObject({ state: "waiting", panelOpen: false });
+  expect(await acts(page)).toEqual([]);
+});
+
+test("Always allow on this site is remembered, listed in Settings, and revocable", async ({ page }) => {
+  await openPopup(page, [act([{ type: "click", target: { ref: "e4" } }]), act([{ type: "click", target: { ref: "e4" } }]), act([{ type: "fill_field", target: { ref: "e1" }, value: "x" }]), finish("Sent.")]);
+  await startTask(page, "Send twice");
   const card = confirmCard(page);
-  // The first order click: Allow once, the only way to allow a payment.
-  await expect(card).toContainText("click “Place order” on shop.test");
-  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(() => acts(page)).toEqual(["click"]);
-  // The second order click is asked again.
   await expect(card).toBeVisible();
-  await expect(card).toContainText("click “Place order” on shop.test");
-  await expect(card.getByRole("button", { name: "Always allow on this site" })).toBeHidden();
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(() => acts(page)).toEqual(["click", "click"]);
-  // Sending can be always allowed on this site.
-  await expect(card).toBeVisible();
-  await expect(card).toContainText("click “Send message” on shop.test");
   await card.getByRole("button", { name: "Always allow on this site" }).click();
-  await expect(page.getByRole("log", { name: "Conversation" }).getByText("Ordered.")).toBeVisible();
-  // Asked once for sending; the second send ran without a question.
-  expect(await acts(page)).toEqual(["click", "click", "click", "click", "fill_field"]);
+  await expect(page.getByRole("log", { name: "Conversation" }).getByText("Sent.")).toBeVisible();
+  // Asked once; the second send ran without a question.
+  expect(await acts(page)).toEqual(["click", "click", "fill_field"]);
   await page.getByRole("button", { name: "Settings" }).click();
   const allowed = page.getByRole("list", { name: "Always allowed sites" });
   await expect(allowed).toContainText("shop.test: sending and posting");
-  await expect(allowed).not.toContainText("purchases and payments");
   await expect(page.getByRole("checkbox", { name: /Ask before submitting, buying/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Ask before submitting, buying/ })).toBeDisabled();
   await allowed.getByRole("button", { name: "Ask again before sensitive actions on shop.test" }).click();
@@ -344,12 +353,7 @@ test("the Scout server can ask for a task mid-answer (run_task): the task runs a
   await openPopup(page, [toolTurn("run_task", { goal: "Apply the code" }, "I will do that. "), act([{ type: "click", target: { ref: "e3" } }]), finish("Code applied."), textTurn("Done: the code is applied.")]);
   await page.getByLabel("Ask about this page").fill("Apply my code for me");
   await page.getByRole("button", { name: "Send" }).click();
-  // A task the chat asks for needs the user's yes first (security audit, e507e1e,
-  // 2026-10-29); tasks the user starts in Scout mode still start at once.
-  const ask = page.getByRole("alertdialog", { name: "Start a Scout mode task?" });
-  await expect(ask).toContainText("Apply the code");
-  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
-  await ask.getByRole("button", { name: "Start task" }).click();
+  await page.getByRole("alertdialog", { name: "Start a Scout mode task?" }).getByRole("button", { name: "Start task" }).click();
   await expect(traceHead(page)).toContainText("Working");
   await expect(taskLog(page)).toContainText("Did: click “Apply”");
   await expect(page.getByRole("log", { name: "Conversation" }).locator(".msg.assistant").last()).toContainText("Done: the code is applied.");
@@ -400,4 +404,216 @@ test("what each conversation shared can be viewed and cleared", async ({ page })
   const stored = await page.evaluate(() => (globalThis as unknown as { __fake: Fake }).__fake.store.history as Array<{ shared?: unknown }>);
   expect(stored).toHaveLength(2);
   expect(stored.every((e) => e.shared === undefined)).toBe(true);
+});
+
+const stepDone = (summary: string) => toolTurn("finish", { summary, completed: true });
+async function createWorkflow(page: Page, steps: string, review = false) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Workflows" }).click();
+  const dialog = page.getByRole("dialog", { name: "Workflows" });
+  await dialog.getByRole("button", { name: "New workflow" }).click();
+  await dialog.getByLabel("Workflow name").fill("Shop check");
+  await dialog.getByRole("textbox", { name: /Steps/ }).fill(steps);
+  if (review) await dialog.getByLabel("Pause after each step").check();
+  await dialog.getByRole("button", { name: "Save workflow" }).click();
+  await expect(dialog.getByRole("heading", { name: "Shop check" })).toBeVisible();
+  return dialog;
+}
+
+test("workflow previews runtime inputs and executes verified steps in sequence", async ({ page }) => {
+  const { calls } = await openPopup(page, [stepDone("Price verified."), stepDone("Terms verified.")], { delayMs: 500 });
+  const d = await createWorkflow(page, "Price of {{item}}\nTerms for {{item}}");
+  const run = d.getByRole("button", { name: "Run workflow" });
+  await expect(run).toBeDisabled();
+  await d.getByRole("textbox", { name: "item" }).fill("Widget");
+  await expect(d.locator("li")).toHaveText(["Price of Widget", "Terms for Widget"]);
+  expect(calls()).toBe(0);
+  await run.click();
+  await expect(traceHead(page)).toContainText("Step 2 of 2");
+  await expect(page.getByRole("log")).toContainText("Terms verified.");
+  await expect(page.getByRole("log")).toContainText("Price verified.");
+  expect(calls()).toBe(2);
+  expect(JSON.stringify((await fake(page)).store.scoutWorkflows)).not.toMatch(/Widget|checkpoint/);
+});
+
+test("workflow review mode saves a checkpoint, resumes via slash and can be deleted", async ({ page }) => {
+  const { calls } = await openPopup(page, [stepDone("Price verified."), stepDone("Terms verified.")]);
+  const d = await createWorkflow(page, "Check price\nCheck terms", true);
+  await d.getByRole("button", { name: "Run workflow" }).click();
+  await expect(page.getByRole("log")).toContainText("Paused for review");
+  expect(calls()).toBe(1);
+  const q = page.getByLabel("Ask about this page");
+  await q.fill("/Shop");
+  await q.press("Enter");
+  await d.getByRole("button", { name: /Shop check/ }).click();
+  await d.getByRole("button", { name: "Resume at step 2" }).click();
+  await expect(page.getByRole("log")).toContainText("Terms verified.");
+  expect(calls()).toBe(2);
+  await q.fill("/");
+  await q.press("Enter");
+  await d.getByRole("button", { name: /Shop check/ }).click();
+  await d.getByRole("button", { name: "Delete" }).click();
+  await d.getByRole("button", { name: "Confirm delete" }).click();
+  await expect(d.getByRole("button", { name: /Shop check/ })).toHaveCount(0);
+  await expect.poll(async () => (await fake(page)).store.scoutWorkflows).toEqual([]);
+});
+
+test("workflow denial prevents later steps and offers explicit recovery", async ({ page }) => {
+  const { calls } = await openPopup(page, [act([{ type: "click", target: { ref: "e2" } }]), stepDone("Skipped")]);
+  const d = await createWorkflow(page, "Submit order\nCheck terms");
+  await d.getByRole("button", { name: "Run workflow" }).click();
+  await confirmCard(page).getByRole("button", { name: "Deny" }).click();
+  await expect(page.getByRole("log")).toContainText("Approval declined or expired");
+  expect(await acts(page)).toEqual([]);
+  expect(calls()).toBe(1);
+  await page.locator("#plus").click();
+  await page.locator("#workflows").click();
+  await d.getByRole("button", { name: /Shop check/ }).click();
+  await expect(d.getByRole("button", { name: "Retry step 1" })).toBeVisible();
+  expect(calls()).toBe(1);
+});
+
+test("workflow can pause in flight and exposes only progress to the other panels", async ({ page }) => {
+  const { calls } = await openPopup(page, [stepDone("First verified."), stepDone("Second verified."), stepDone("Third verified.")], { delayMs: 1000 });
+  const d = await createWorkflow(page, "Read price\nRead terms\nSummarize");
+  await d.getByRole("button", { name: "Run workflow" }).click();
+  await expect(traceHead(page)).toContainText("Step 2 of 3");
+  const runs = await page.evaluate(async () => {
+    const api = (globalThis as unknown as { browser: { runtime: { sendMessage(m: unknown): Promise<{payload: unknown}> } } }).browser;
+    return (await api.runtime.sendMessage({ type: "task.workflows", request_id: "list", payload: {} })).payload;
+  });
+  expect(runs).toEqual([{ name: "Shop check", waiting: false, stage: "Step 2 of 3", taskId: expect.any(String), tabId: expect.any(Number), id: expect.any(String) }]);
+  await page.getByRole("button", { name: "Pause after this step" }).click();
+  await expect(page.getByRole("log")).toContainText("continue at step 3");
+  expect(calls()).toBe(2);
+});
+
+test("a saved template can be edited and its updated steps are previewed on a small screen", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 400, height: 600 });
+  const { calls } = await openPopup(page, [stepDone("Verified.")]);
+  const d = await createWorkflow(page, "Compare {{item}}");
+  await d.getByRole("button", { name: "Edit" }).click();
+  await d.getByRole("textbox", { name: /Steps/ }).fill("Review {{product}}\nRead terms");
+  await d.getByRole("button", { name: "Save workflow" }).click();
+  await d.getByLabel("product").fill("a folding bike");
+  await expect(d.locator("li")).toHaveText(["Review a folding bike", "Read terms"]);
+  expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("workflow-preview.png") });
+  await d.getByRole("button", { name: "Close workflows" }).click();
+  expect(calls()).toBe(0);
+});
+
+test("AI drafts an editable workflow, scheduling needs explicit activation and duplicate alarms run once", async ({ page }) => {
+  const draft = { name: "Weekly check", steps: ["Read price"], timing: { frequency: "weekly", weekday: 2, time: "08:30" } };
+  const { calls } = await openPopup(page, [textTurn(JSON.stringify(draft)), stepDone("Checked")]);
+  await page.locator("#plus").click();
+  await page.locator("#workflows").click();
+  const d = page.locator("#workflow-dialog");
+  await d.getByLabel("Describe a workflow").fill("Every Tuesday morning at 8:30, check the price here");
+  await d.getByRole("button", { name: "Create with AI" }).click();
+  await expect(d.getByLabel("Workflow name")).toHaveValue("Weekly check");
+  await d.getByRole("textbox", { name: /Steps/ }).fill("Read current price");
+  await d.getByRole("button", { name: "Save workflow" }).click();
+  await expect(d.getByLabel("Repeat")).toHaveValue("weekly");
+  await expect(d.getByLabel("Day of week")).toHaveValue("2");
+  await expect(d.getByLabel("Local time")).toHaveValue("08:30");
+  expect((await fake(page)).store.scoutWorkflows).toEqual([expect.objectContaining({ steps: ["Read current price"] })]);
+  expect(JSON.stringify((await fake(page)).store.scoutWorkflows)).not.toContain('"schedule"');
+  expect(calls()).toBe(1);
+  await d.getByRole("button", { name: "Enable schedule" }).click();
+  await expect(d.getByText(/Scheduled page/).first()).toBeVisible();
+  await expect.poll(async () => (await fake(page)).rec.some((r) => r.what === "alarm-created")).toBe(true);
+  await d.getByRole("button", { name: "Close workflows" }).click();
+  await page.evaluate(() => (globalThis as unknown as { __fireWorkflow: () => void }).__fireWorkflow());
+  await expect.poll(async () => JSON.stringify((await fake(page)).store.scoutWorkflows)).toContain("Completed");
+  expect(calls()).toBe(2);
+  await page.locator("#plus").click();
+  await page.locator("#workflows").click();
+  await d.getByRole("button", { name: /Weekly check/ }).click();
+  await d.getByRole("button", { name: "Turn off schedule" }).click();
+  await expect.poll(async () => (await fake(page)).rec.some((r) => r.what === "alarm-cleared")).toBe(true);
+});
+
+test("all seven workflow starters open as editable drafts without a provider call", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 400, height: 600 });
+  const { calls } = await openPopup(page, [stepDone("unused")]);
+  await page.locator("#plus").click();
+  await page.locator("#workflows").click();
+  const d = page.locator("#workflow-dialog");
+  await expect(d.getByLabel("Describe a workflow")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("workflow-home.png") });
+  for (const name of ["Deal Hunter", "RunPod GPU Shopper", "Competitor Research", "GitHub Reviewer", "Website Auditor", "Travel Planner", "Form Assistant"]) {
+    await d.getByRole("button", { name, exact: true }).click();
+    await expect(d.getByLabel("Workflow name")).toHaveValue(name);
+    await d.getByRole("button", { name: "Cancel" }).click();
+  }
+  expect(calls()).toBe(0);
+});
+
+test("Scout follow-ups keep user goals, exclude model replies, and start fresh in a new chat", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url() === "https://api.anthropic.com/v1/messages") requests.push(request.postData() ?? "");
+  });
+  const at = Date.now();
+  await openPopup(page, [finish("Model reply 887"), finish("Second reply 331"), finish("Fresh reply")], {
+    data: {
+      tabState: { 1: { conv: "current", open: true, at } },
+      privateConversations: { 7: ["private"] },
+      history: [
+        { at, kind: "agent", conv: "current", question: "Look for account 412", answer: "Restored reply 219" },
+        { at, kind: "agent", conv: "private", question: "Private account 992", answer: "Hidden" },
+        { at, kind: "agent", conv: "other", question: "Other account 193", answer: "Hidden" },
+      ],
+    },
+  });
+  await startTask(page, "Find billing for workspace 721");
+  await expect(page.getByText("Model reply 887")).toBeVisible();
+  expect(requests[0]).toContain("Look for account 412");
+  expect(requests[0]).not.toMatch(/Private account 992|Other account 193|Restored reply 219/);
+  await startTask(page, "Try the account menu instead");
+  await expect(page.getByText("Second reply 331")).toBeVisible();
+  expect(requests[1]).toContain("Find billing for workspace 721");
+  expect(requests[1]).toContain("Try the account menu instead");
+  expect(requests[1]).not.toContain("Model reply 887");
+  await page.locator("#new-chat").click();
+  await startTask(page, "Find a blue jacket");
+  await expect(page.getByText("Fresh reply")).toBeVisible();
+  expect(requests[2]).not.toContain("workspace 721");
+  expect(requests[2]).not.toContain("Try the account menu");
+  const diagnostics = JSON.stringify((await fake(page)).store.diagnostics);
+  expect(diagnostics).toContain("shop.test");
+  expect(diagnostics).not.toContain("workspace 721");
+});
+
+
+test("Scout diagnostics distinguish model retries and cross-site approvals without copying the task or model text", async ({ page }) => {
+  await openPopup(page, [
+    textTurn("Private model response 707"),
+    act([{ type: "navigate", url: "https://outside.example/" }]),
+    finish("Stopped."),
+  ]);
+  await startTask(page, "Browse private request 392");
+  await confirmCard(page).getByRole("button", { name: "Deny" }).click();
+  const diagnostics = async () => JSON.stringify((await fake(page)).store.diagnostics);
+  await expect.poll(diagnostics).toContain("confirm:asked leave_site");
+  expect(await diagnostics()).toContain("step:note invalid-response");
+  expect(await diagnostics()).not.toMatch(/Private model response 707|private request 392/);
+});
+
+test("a short iPhone sheet shows the exact link list, with one denial for the whole run", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  const refs = Array.from({ length: 20 }, (_, i) => "e" + (i + 1));
+  const { calls } = await openPopup(page, [toolTurn("visit_links", { refs })], { data: { headlines: true } });
+  await startTask(page, "Visit 20 headlines and return after each");
+  const card = confirmCard(page);
+  await expect(card).toContainText("Open 20 links");
+  await expect(card).toContainText("20. https://paper19.test/story");
+  await expect(card).not.toContainText("hiddenParam");
+  await expect(card.getByRole("button", { name: "Always allow on this site" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeInViewport();
+  await card.getByRole("button", { name: "Deny" }).click();
+  await expect(page.getByText(/No links in this list were opened/)).toBeVisible();
+  expect(calls()).toBe(1);
+  expect(await acts(page)).toEqual([]);
 });

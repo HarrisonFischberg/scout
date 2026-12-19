@@ -24,6 +24,7 @@ import { ToolLog, TOOL_LOG_KEY } from "../../src/tools/log";
 const KNOWN_KEYS: Record<string, string> = {
   // src/settings/settings.ts
   settings: "SETTINGS_KEY",
+  scoutMaxUsd: "LIMIT_KEY",
   history: "HISTORY_KEY",
   ratings: "RATINGS_KEY",
   modelMigration: "MODEL_MIGRATION_KEY",

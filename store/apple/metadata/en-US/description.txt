@@ -1,21 +1,28 @@
-Scout AI Browser Assistant puts a friendly AI helper in Safari. Open Scout from the Safari toolbar on any page and:
+“Open my latest invoice.”
+“Find this jacket in blue, size medium.”
+“Can I return it if it doesn’t fit?”
 
-• Get the short version of a long article, recipe or report
-• Ask questions about what you're reading
-• Compare information across your open tabs (Mac)
-• Let Scout mode click, type and fill out forms for you, with a Stop button always on screen and a check with you before anything like buying, signing in or sending
-• Find coupon codes at checkout: Scout looks for codes posted online, adds a few common codes marked as guesses, tries them in the store's own coupon box, and keeps the one that saves the most
-• Talk instead of type with the microphone button (Mac)
+Ask Scout in Safari. It can answer from the page you’re reading or follow links, search a site and open the page you need.
 
-BRING YOUR OWN KEY
-Scout works with your own Anthropic or OpenAI API key, and you pay your provider directly for what you use. Scout shows an estimated cost after each answer. Scout itself is free, with no subscription and no in-app purchases.
+Let Scout do the clicking
+Switch to Scout mode to work through menus, filters and forms. See each step and stop at any time. Scout asks before sensitive actions like sending a message or placing an order.
 
-PRIVATE BY DESIGN
-There is no Scout account and no Scout server. Scout asks before it sends anything to an AI provider, and then your question and the page you ask about go straight from your device to the provider you picked. Your key stays in your Keychain. No analytics, no ads, no tracking.
+Get answers from the page
+Get the main points of an article, ask what a passage means or check the fine print before you buy. On Mac, you can also compare open tabs and ask questions by voice.
 
-HOW IT WORKS
-Scout is a Safari extension. After installing, open the Scout app once and follow the steps to turn Scout on in Safari. On iPhone and iPad that's Settings > Apps > Safari > Extensions; on Mac, Safari > Settings > Extensions. Then tap Scout in Safari's toolbar and add your key in Scout's Settings.
+Try coupons at checkout
+Scout looks for codes and tests them in your cart. When it can verify a lower total, it keeps the best discount it finds. You place the order. Some stores don’t support automatic coupon entry.
 
-Coupons depend on each store: some stores don't have a coupon box Scout can reach, and some block automated entry, so not every checkout will find a saving.
+Save a routine
+Describe a task you repeat, review the steps Scout suggests and save them as a workflow. Run it again when you need it or schedule it to run while Safari is open.
 
-Scout AI Browser Assistant is made by Rare Creatures LLC. It is not made by or connected to Anthropic or OpenAI.
+Choose how Scout answers
+On supported devices with Apple Intelligence available, you can ask questions and summarize pages on device without an API key.
+
+Scout mode, workflows and coupon searches require your own Anthropic or OpenAI API key. Your provider bills you directly. Set an estimated spending limit for each Scout task or workflow run in Settings. Your provider’s final charge may differ.
+
+Your key stays in Keychain. With your permission, Scout sends your requests and relevant page content directly to your chosen provider. You don’t need a Scout account or a Scout subscription.
+
+To get started, open the Scout app and follow the instructions to enable the extension in Safari.
+
+Scout is made by Rare Creatures LLC and is independent of Anthropic and OpenAI.

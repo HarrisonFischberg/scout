@@ -5,6 +5,9 @@
 // (src/server/worker.ts). Part 3 adds the Scout mode host and the overlay:
 // the toolbar icon switches to the filled-lens variant on a tab while a task
 // runs there, and a closed tab ends its task.
+import { installScheduler, targetTab } from "./workflows/scheduler";
+import { library } from "./workflows/library";
+import { conversationForTab } from "./panel/state";
 import { PANEL_EVENTS, PANEL_PORT, checkSchema, classifySender, createRouter, envelope, parseEnvelope, type MessageSender, type Self } from "./bridge/messages";
 import { createScoutWorker } from "./server/worker";
 import { RUN_PORT, serveRunPort } from "./bridge/run-port";
@@ -42,6 +45,22 @@ const scout = createScoutWorker(storage, {
   // Coupon run progress only (never a key): cleared when Safari quits.
   ...(browser.storage?.session ? { progress: browser.storage?.session } : {}),
 });
+if (storage) installScheduler(storage, async (w) => {
+  const id = await targetTab(w.schedule);
+  if (typeof id === "string") return id;
+  await scout.couponHost.ready;
+  if (scout.couponHost.running(id) || scout.taskHost.running(id)) return "Skipped · tab busy";
+  const current = (await library(storage)).find((item) => item.id === w.id);
+  if (current?.revision !== w.revision || current.schedule?.next !== w.schedule.next || current.checkpoint) return "Schedule changed";
+  const conv = await conversationForTab(storage, id, Date.now());
+  const { task_id } = await scout.taskHost.start({
+    source: "panel", goal: w.name, tab_id: id, conv,
+    workflow: { id: w.id, revision: w.revision, start: 0, values: w.schedule.values },
+  }, w.schedule.url);
+  const out = await scout.taskHost.outcome(task_id);
+  return out?.status === "done" ? "Completed" : "Needs review";
+});
+
 const route = createRouter(
   {
     ...scout.handlers,

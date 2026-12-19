@@ -125,3 +125,24 @@ describe("readTabs", () => {
     expect(out[0]?.page?.text).toBe("Widget $10");
   });
 });
+
+it("includes tab lookup in the deadline and never starts a late extraction", async () => {
+  const deps = fakeTabs(TABS, PAGES);
+  let finish!: (info: TabRef) => void;
+  deps.tab = () => new Promise((resolve) => { finish = resolve; });
+  const out = await readTabs([1], deps, { pageMs: 500, totalMs: 10 });
+  expect(out[0]?.shared.status).toBe("timeout");
+  finish(TABS[0]!);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(deps.ran).toEqual([]);
+});
+
+it("skips a replaced tab and discards a navigation during extraction", async () => {
+  const expectedUrls = new Map([[1, "https://shop.test/a"]]);
+  const before = fakeTabs([{ ...TABS[0]!, url: "https://shop.test/b" }], PAGES);
+  expect((await readTab(1, { ...before, expectedUrls })).page).toBeUndefined();
+  expect(before.ran).toEqual([]);
+  const during = fakeTabs(TABS, { 1: { ...PAGES[1], url: "https://shop.test/b" } });
+  expect((await readTab(1, { ...during, expectedUrls })).page).toBeUndefined();
+  expect(during.ran).toEqual([1]);
+});

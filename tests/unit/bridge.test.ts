@@ -198,6 +198,10 @@ describe("chat.start schema", () => {
       open_page: { url: "https://www.homedepot.com/", title: "The Home Depot" },
     };
     expect(checkSchema(REQUESTS["chat.start"].payload, payload)).toBeNull();
+    expect(checkSchema(REQUESTS["chat.start"].payload, { ...payload, private_tab: "5" })).toBeNull();
+    expect(checkSchema(REQUESTS["chat.start"].payload, { ...payload, private_tab: false })).not.toBeNull();
+    expect(checkSchema(REQUESTS["task.start"].payload, { tab_id: 5, goal: "Read", incognito: true })).toBeNull();
+    expect(checkSchema(REQUESTS["coupons.start"].payload, { tab_id: 5, model: "m", provider: "anthropic", incognito: true })).toBeNull();
   });
 });
 

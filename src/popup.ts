@@ -6,16 +6,19 @@
 // shows its action log, Stop, and the sensitive-action confirmation
 // (Stop is the composer's button), and the Permissions screen in Settings.
 import { classifyQuestion, pageWords, type QuestionScope } from "./chat/intent";
-import { EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
-import { chipSources, renderMarkdown } from "./chat/markdown";
+import { COMPARE_QUESTION, EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
+import { trackReading } from "./chat/reading";
+import { chipSources, markdownStream, renderMarkdown } from "./chat/markdown";
 import { answerText, fillSourceCard, linkHref, savedUrl, siteIcon, siteName, type Source } from "./chat/sources";
 import { ConversationStore, type StoredMessage } from "./chat/store";
 import type { TabInfo } from "./chat/tabs";
 import { formatMoney } from "./coupons/money";
 import { originLabel } from "./coupons/candidates";
 import { couponStatusText, duration } from "./coupons/finder";
-import { formatCostLine } from "./cost";
-import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, loadButtonFailures, loadCrashes, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
+import { formatCostLine, formatUsd } from "./cost";
+import { scoutPriceFor } from "./agent/openai-prices";
+import { loadTaskSpending, saveTaskLimit, saveTaskPrice } from "./settings/spending";
+import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, DIAG_KEY, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
 import { createKeychain, nativeSend, type Provider } from "./keychain";
 import { BridgeError, envelope, newRequestId, request, type Envelope } from "./bridge/messages";
 import { connectPanelPort, type PanelPort } from "./bridge/port";
@@ -23,21 +26,23 @@ import type { ReadStatus, SharedTab } from "./context/gather";
 import { toolLabel } from "./panel/attach";
 import { IMAGES_NEED_KEY, describeImages, historyText, messageThumbs, questionFor, type PastedImage } from "./chat/images";
 import { cutAt, nextShown } from "./panel/typing";
-import { hostOf, loadPageAccess, screenshotDecision } from "./permissions/gate";
+import { hostOf, loadPageAccess, screenshotDecision, SENSITIVE_KINDS } from "./permissions/gate";
+import { workflowPicker, type ActiveWorkflows } from "./panel/workflows";
+import type { WorkflowRun } from "./workflows/library";
 import type { TaskView } from "./server/task-host";
 import { DEV_MOCK_KEY, DEV_MOCK_URL, mockServerUrl } from "./server/dev";
 import { fromWire } from "./server/protocol";
 import type { ToolDecision, ToolResult } from "./tools/host";
 import { ALL_SITES, PAGE_BUTTON_KEY, pageButtonOffered, parsePageButton, platformOs, reachText, type PageButton } from "./panel/edge";
 import { DraftSaver, loadDraft, saveDraft } from "./panel/draft";
-import { conversationForTab, newConversationId, parsePrivateConvs, PRIVATE_CONVS_KEY, reopenConversation, startNewConversation, tabKey } from "./panel/state";
+import { conversationForTab, newConversationId, reopenConversation, startNewConversation, tabKey } from "./panel/state";
 import { summarizeChats, whenText } from "./chat/list";
-import { Consent, ensureConsent, gatedFetch } from "./settings/consent";
+import { Consent, CONSENT_KEY, ensureConsent, gatedFetch } from "./settings/consent";
 import { createProvider, textOf, type ChatMessage, type Effort, type ProviderClient, type Usage } from "./providers";
 import { checkKey, looksLikeKey } from "./providers/keytest";
 import { isKeyProblem } from "./providers/errors";
 import { APPLE_MODEL, APPLE_MODEL_LABEL, APPLE_UNAVAILABLE_TEXT, appleGenerate, appleStatus, createApple, type AppleStatus } from "./providers/apple";
-import { INSTAGRAM_SUMMARY_PROMPT, siteIconUrl, siteStarterLabel, suggestionsFor, VIDEO_SUMMARY_PROMPT } from "./panel/suggestions";
+import { INSTAGRAM_SUMMARY_PROMPT, shoppingSite, siteIconUrl, siteStarterLabel, suggestionsFor, VIDEO_SUMMARY_PROMPT } from "./panel/suggestions";
 import { readsInstagramPost } from "./context/instagram";
 import { seekVideo, youtubeVideoId } from "./context/youtube";
 import { readingStep, stepText, waitingStep } from "./chat/steps";
@@ -56,7 +61,7 @@ import { dockComposer } from "./panel/dock";
 import { hintedProvider, KEY_HINT_KEY, parseKeyHint, sameHint, type KeyHint } from "./panel/warm";
 import { isStandalone, openStandalone } from "./panel/standalone";
 import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, LOOKS, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
-import { EFFORT_LABEL, effortForId, loadModelList, withModel, type ModelInfo } from "./providers/models";
+import { EFFORT_LABEL, effortForId, initialModels, MODEL_CACHE_KEY, loadModelList, withModel, type ModelInfo } from "./providers/models";
 import {
   appendHistory,
   clearHistory,
@@ -64,13 +69,14 @@ import {
   DEFAULT_MODEL,
   deleteAllData,
   deleteConversation,
-  historySnapshot,
   deleteReportText,
   HISTORY_KEY,
   loadConversation,
-  loadHistory,
+  loadPanelHistory,
   loadRatings,
   loadSettings,
+  SETTINGS_KEY,
+  MODEL_MIGRATION_KEY,
   parseSettings,
   ratingKey,
   restoreHistory,
@@ -341,11 +347,11 @@ if (STANDALONE) document.documentElement.dataset.standalone = "";
 
 // The look (src/panel/look.ts), from the synchronous cache so the panel opens in it; the saved setting confirms it in main().
 const lookCache = pageCache();
-/** iPhone and iPad (touch): Pure Apple by default (owner 2026-10-19). */
+/** A touch panel opens as a Safari sheet, without summoning the keyboard. */
 const TOUCH = matchMedia("(pointer: coarse)").matches;
 const HOME_LOOK = defaultLook(TOUCH);
 /** The question box hint on every device (owner 2026-10-19). */
-const ASK_HINT = "What can Scout help with today?";
+const ASK_HINT = "Ask anything…";
 applyLook(document, cachedLook(lookCache, HOME_LOOK));
 
 async function main(): Promise<void> {
@@ -389,6 +395,28 @@ async function main(): Promise<void> {
 
   const storage: StorageArea | undefined = browser.storage?.local;
 
+  // Start independent Safari bridges in the same turn. Only the draft and
+  // conversation depend on the tab identity. Never cache keys in web storage.
+  const none = {} as Record<string, unknown>;
+  const startup = storage ? storage.get([
+    SETTINGS_KEY, MODEL_MIGRATION_KEY, CONSENT_KEY, LOOK_KEY, KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY, MODEL_CACHE_KEY,
+    ...(__SCOUT_DEBUG__ ? [DEV_MOCK_KEY] : []),
+  ]) : Promise.resolve(none);
+  const prefs = startup.catch(() => none);
+  // Migrate only after a successful read. A bridge failure must never write defaults.
+  const settingsRead = storage ? startup.then((snapshot) => loadSettings(storage, snapshot)).catch(() => parseSettings(undefined)) : parseSettings(undefined);
+  const tabRead = activeTab();
+  const convRead = tabRead.then(t => storage ? conversationForTab(storage, t.id, Date.now(), t.incognito).catch(() => "") : "");
+  // Unscoped legacy drafts could belong to either privacy context. Never
+  // guess the owner, and never share a fallback slot across unidentified tabs.
+  const draftSlot = tabRead.then(t => t.id === undefined ? undefined : (t.incognito ? "private:" : "regular:") + t.id);
+  const draftRead = draftSlot.then(slot => storage && slot ? loadDraft(storage, slot, Date.now()).catch(() => "") : "");
+  diag = new Diagnostics(storage);
+  const reports = storage ? storage.get([DIAG_KEY, BUTTON_KEY, CRASH_KEY, SUPPORT_DRAFT_KEY]).catch(() => none) : Promise.resolve(none);
+  const checkApple = (): Promise<AppleStatus> => TARGET === "safari" ? appleStatus(nativeSend) : Promise.resolve({ available: false, reason: "not_safari" });
+  let firstKeys: Promise<SavedKeys> | null = readKeys();
+  const firstApple = checkApple();
+
   // ---------- Look (Settings > Look) ----------
   const lookInputs: HTMLInputElement[] = [];
   function showLook(id: LookId): void {
@@ -429,8 +457,7 @@ async function main(): Promise<void> {
   }
   showLook(parseLook(document.documentElement.dataset.look, HOME_LOOK));
   if (storage) {
-    void storage
-      .get(LOOK_KEY)
+    void prefs
       .then(async (got) => {
         // No saved look (never chosen, or Delete all data) is the default, whatever the cache says.
         showLook(parseLook(got[LOOK_KEY], HOME_LOOK));
@@ -445,25 +472,23 @@ async function main(): Promise<void> {
       .catch(() => undefined);
   }
   const keychain = createKeychain(nativeSend);
-  // Started now so the Keychain reads run while the rest of the panel loads;
-  // the first connect() uses them, later ones read again.
-  let firstKeys: Promise<SavedKeys> | null = readKeys();
-  let settings = parseSettings(undefined);
   // Everything the panel needs before it can show anything, read at once
   // rather than one after another: each storage call is slow on a phone
   // that just started Safari (owner request 2026-10-18).
   // Permission to share with each AI provider (src/settings/consent.ts). Every
   // provider request goes through providerFetch, which refuses one without it.
-  const none = {} as Record<string, unknown>;
-  const [loaded, consent, tab, early] = await Promise.all([
-    storage ? loadSettings(storage).catch(() => settings) : settings,
-    Consent.load(storage),
+  const [loaded, tab, early, report] = await Promise.all([
+    settingsRead,
     // Private Browsing works like a regular tab (owner request 2026-10-17); its
     // chats are deleted from history when the tab closes (src/panel/state.ts).
-    activeTab(),
-    storage ? storage.get([KEY_HINT_KEY, COUPON_BROWSER_KEY, APPLE_FIRST_KEY]).catch(() => none) : none,
+    tabRead,
+    prefs,
+    reports,
   ]);
-  settings = loaded;
+  let settings = loaded;
+  const privateTab = tab.incognito ? tabKey(tab.id) : undefined;
+  const consent = Consent.fromSnapshot(storage, early);
+  await diag.load(report);
   /** Saved with each answer to title the chat in the chats menu (host only). */
   const pageSite = STANDALONE ? undefined : siteOf(tab.url);
   /** Which providers had a saved key last time (src/panel/warm.ts). */
@@ -478,15 +503,17 @@ async function main(): Promise<void> {
     }
   });
 
+  const pageTools = el("page-tools");
+  const pageActions = el("page-actions");
+  const domain = hostOf(tab.url ?? "")?.replace(/^www\./, "") ?? "This page";
+  el("page-domain").textContent = domain;
+
   // ---------- Per-tab conversation and the worker port ----------
   // Answers stream from the Scout server in the worker over this port (Part 2).
   // After a reconnect, every unfinished answer is resubscribed from the last
   // event the panel has, so nothing is shown twice.
   const store = new ConversationStore();
-  // Read alongside the model lists below.
-  const convRead = storage ? conversationForTab(storage, tab.id, Date.now(), tab.incognito).catch(() => "") : Promise.resolve("");
   let conv = "";
-  const draftRead = storage ? loadDraft(storage, tabKey(tab.id), Date.now()).catch(() => "") : Promise.resolve("");
   let port: PanelPort | null = null;
   if (browser.runtime.connect && tab.id !== undefined) {
     const tabId = tab.id;
@@ -508,28 +535,27 @@ async function main(): Promise<void> {
   }
   window.addEventListener("pagehide", () => port?.close());
   // Mac: a panel Safari has hidden closes itself, so the Scout button opens a fresh one (src/panel/dismiss.ts).
-  if (!STANDALONE && !matchMedia("(pointer: coarse)").matches) closeWhenHidden(document, () => window.close(), trace);
+  if (!STANDALONE && !matchMedia("(pointer: coarse)").matches) closeWhenHidden(document, () => {
+    // Safari can retain the hidden popup without firing pagehide.
+    port?.close();
+    window.close();
+  }, trace);
 
-  // Cached or built-in model lists, so names and effort support are known
-  // before Settings is opened. No network call here. The debug log loads in
-  // the same round (every build since 2026-10-24: owner decision).
-  const mockRead = __SCOUT_DEBUG__ && storage ? storage.get(DEV_MOCK_KEY).catch(() => none) : Promise.resolve(none);
+  for (const provider of ["anthropic", "openai"] as const) rememberModels(provider, initialModels(early, provider));
   {
-    diag = new Diagnostics(storage);
     watchCrashes(window, storage, "panel");
-    void loadButtonFailures(storage).then((f) => (buttonFailures = f));
-    void loadCrashes(storage).then((c) => (crashes = c));
+    buttonFailures = parseButtonFailures(report[BUTTON_KEY]);
+    crashes = parseCrashes(report[CRASH_KEY]);
     browser.storage?.onChanged?.addListener((changes, area) => {
       if (area !== "local") return;
       if (CRASH_KEY in changes) crashes = parseCrashes(changes[CRASH_KEY]?.newValue);
       if (BUTTON_KEY in changes) buttonFailures = parseButtonFailures(changes[BUTTON_KEY]?.newValue);
     });
   }
-  [conv] = await Promise.all([
-    convRead,
-    diag?.load(),
-    ...(["anthropic", "openai"] as const).map(async (p) => rememberModels(p, (await loadModelList(storage, p, null, providerFetch, Date.now())).models)),
-  ]);
+  // Storage can outlive the first paint. A New chat or a history selection
+  // invalidates an in-flight restore before it can replace the new thread.
+  let threadVersion = 0;
+  let pendingThread: Promise<void> | undefined;
 
   let session: Session | null = null;
   /**
@@ -557,7 +583,7 @@ async function main(): Promise<void> {
       problem.value = text;
       send.disabled = text.trim() === "";
     };
-    void storage?.get(SUPPORT_DRAFT_KEY).then((r) => typeof r[SUPPORT_DRAFT_KEY] === "string" && !problem.value && showDraft(r[SUPPORT_DRAFT_KEY] as string)).catch(() => undefined);
+    if (typeof report[SUPPORT_DRAFT_KEY] === "string") showDraft(report[SUPPORT_DRAFT_KEY]);
     problem.addEventListener("input", () => {
       showDraft(problem.value);
       void storage?.set({ [SUPPORT_DRAFT_KEY]: problem.value }).catch(() => undefined);
@@ -576,8 +602,7 @@ async function main(): Promise<void> {
     // Answers from the local mock server (scripts/mock-scout-server.mjs) instead of Anthropic.
     if (__SCOUT_DEBUG__) {
       const diagMock = el<HTMLInputElement>("diag-mock");
-      const mockSet = await mockRead;
-      diagMock.checked = typeof mockSet[DEV_MOCK_KEY] === "string";
+      diagMock.checked = typeof early[DEV_MOCK_KEY] === "string";
       diagMock.addEventListener("change", () => {
         void storage?.set({ [DEV_MOCK_KEY]: diagMock.checked ? DEV_MOCK_URL : null }).then(async () => {
           await connect();
@@ -608,52 +633,11 @@ async function main(): Promise<void> {
   }
 
   // ---------- Thread ----------
-  // Stay pinned to the newest message when the thread grows or shrinks (the
-  // composer grows as you type or when Scout mode adds its chip), unless
-  // the user has scrolled up to read. scrollToEnd pins it (a new question,
-  // a prompt to answer); followEnd only keeps an already pinned thread at
-  // the bottom, so an answer typing out never pulls the user back down
-  // while they read from its top (owner, 2026-10-18).
-  let atBottom = true;
-  let pinnedTop = -1;
-  // Where the thread last was, ours or the user's; a scroll event compares
-  // against it, so a user scroll in the same frame as ours still reads as up.
-  let lastTop = 0;
-  const scrollToEnd = (): void => {
-    atBottom = true;
-    thread.scrollTop = thread.scrollHeight;
-    pinnedTop = lastTop = thread.scrollTop;
-  };
-  const followEnd = (): void => {
-    if (atBottom) scrollToEnd();
-  };
-  thread.addEventListener("scroll", () => {
-    const top = thread.scrollTop;
-    const up = top < lastTop;
-    lastTop = top;
-    // Our own scroll, before the content grew under it, is not the user's.
-    if (Math.abs(top - pinnedTop) < 2) return;
-    const gap = thread.scrollHeight - top - thread.clientHeight;
-    // Any move up unpins, even a few pixels from the bottom (a scrollbar drag
-    // or the scroll after a touch), so typing never snaps the user back down;
-    // only scrolling down to the end pins again. A clamp from shrinking
-    // content leaves the gap at 0 and keeps the pin.
-    if (up && gap > 1) atBottom = false;
-    else if (!up && gap < 24) atBottom = true;
+  const jumpLatest = el<HTMLButtonElement>("jump-latest");
+  const { scrollToEnd, followEnd, observeScroll, followAnswer } = trackReading(thread, jumpLatest);
+  jumpLatest.addEventListener("click", () => {
+    if (!TOUCH) question.focus({ preventScroll: true });
   });
-  // Unpin as soon as the user starts scrolling up, before the next typed
-  // frame can scroll the thread back down under their finger or wheel.
-  thread.addEventListener("wheel", (e) => {
-    if (e.deltaY < 0) atBottom = false;
-  }, { passive: true });
-  let touchY = 0;
-  thread.addEventListener("touchstart", (e) => {
-    touchY = e.touches[0]?.clientY ?? 0;
-  }, { passive: true });
-  thread.addEventListener("touchmove", (e) => {
-    if ((e.touches[0]?.clientY ?? 0) > touchY + 4) atBottom = false;
-  }, { passive: true });
-  new ResizeObserver(followEnd).observe(thread);
 
   // ---------- Answer actions and sources (owner items 10 and 12) ----------
   // Under each finished answer: Copy, Share, Good / Bad answer, Branch, and
@@ -668,6 +652,15 @@ async function main(): Promise<void> {
     (ratingsLoad ??= storage ? loadRatings(storage).catch(() => ({})) : Promise.resolve({}));
 
   const ICON_PATHS = {
+    compare: ["M3 7h17l-4-4M21 17H4l4 4"],
+    similar: ["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM15 15l6 6M7 10h6M10 7v6"],
+    star: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"],
+    clock: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2"],
+    video: ["M3 5h18v14H3zM10 9l5 3-5 3Z"],
+    play: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM10 8.5l5.5 3.5-5.5 3.5Z"],
+    write: ["M4 20l1-5L17 3l4 4L9 19zM14 6l4 4M13 20h7"],
+    summary: ["M4 5h16M4 10h16M4 15h12M4 20h7"],
+    verify: ["M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5ZM8 12l3 3 5-6"],
     copy: ["M9 8h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z", "M16 8V4a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h3"],
     check: ["M5 12.5l4.5 4.5L19 7.5"],
     share: ["M12 15V3", "M7.5 7.5L12 3l4.5 4.5", "M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"],
@@ -840,39 +833,55 @@ async function main(): Promise<void> {
    * the old chat's saved history and leave the view.
    */
   async function branchFrom(bubble: HTMLElement): Promise<void> {
-    if (activeChat || task || couponRun) {
+    if (activeChat || task || couponRun || pendingThread) {
       status.textContent = "Wait until Scout finishes, then branch.";
       return;
     }
     const i = turns.findIndex((t) => t.bubble === bubble);
     const target = turns[i]?.entry;
     if (!target) return;
-    let entries = turns.slice(0, i + 1).map((t) => t.entry);
+    const entries = turns.slice(0, i + 1).map((t) => t.entry);
+    await trackThread(loadBranch(entries, target, conv, ++threadVersion));
+  }
+
+  async function loadBranch(entries: HistoryEntry[], target: HistoryEntry, source: string, version: number): Promise<void> {
     // Saved history also has Scout mode runs from this session; use it when it has this answer.
-    if (storage && conv) {
-      const stored = await loadConversation(storage, settings.retention, Date.now(), conv).catch(() => []);
+    if (storage && source) {
+      const stored = await loadConversation(storage, settings.retention, Date.now(), source, { privateTab }).catch(() => []);
+      if (version !== threadVersion || conv !== source) return;
       const j = stored.map((e) => (!e.kind || e.kind === "chat") && e.question === target.question && e.answer === target.answer).lastIndexOf(true);
       if (j >= 0) entries = stored.slice(0, j + 1);
     }
-    clearThread();
+    const next = storage
+      ? await startNewConversation(storage, tab.id, Date.now(), tab.incognito, source).catch(() => null)
+      : newConversationId(Date.now());
+    if (version !== threadVersion || conv !== source) return;
+    if (!next) {
+      threadVersion++; // Cancel any send queued for the unsuccessful branch.
+      status.textContent = "Could not start a new chat. Try again.";
+      return;
+    }
+    resetThreadView();
+    conv = next;
+    showEntries(entries);
+    updateEmpty();
+    status.textContent = "Branched into a new chat from that answer. Ask your next question to continue from there.";
+    trace("conversation:branch " + entries.length);
+    scrollToEnd();
     if (storage) {
-      conv = await startNewConversation(storage, tab.id, Date.now(), tab.incognito).catch(() => conv);
       // One write for the whole branch.
       await appendHistory(
         storage,
         settings.retention,
         entries.map((e) => ({
           ...e,
-          conv,
+          conv: next,
           ...(e.sources ? { sources: e.sources.map((s) => ({ url: savedUrl(s.url), ...(s.title ? { title: s.title } : {}), ...(s.kind ? { kind: s.kind } : {}) })) } : {}),
         })),
+        undefined,
+        privateTab,
       ).catch(() => undefined);
     }
-    showEntries(entries);
-    updateEmpty();
-    status.textContent = "Branched into a new chat from that answer. Ask your next question to continue from there.";
-    trace("conversation:branch " + entries.length);
-    scrollToEnd();
   }
 
   const sourceCard = document.createElement("div");
@@ -964,7 +973,7 @@ async function main(): Promise<void> {
     if (!sourceCard.hidden) hideSourceCard();
   });
 
-  function addMessage(kind: "user" | "assistant" | "error", text: string, opts: { mode?: string; sources?: Source[] } = {}): HTMLElement {
+  function addMessage(kind: "user" | "assistant" | "error", text: string, opts: { mode?: string; sources?: Source[] } = {}, parent: HTMLElement | DocumentFragment = log): HTMLElement {
     const node = document.createElement("div");
     node.className = "msg " + kind;
     if (kind === "assistant") renderMarkdown(document, node, text, { sources: opts.sources ?? [] });
@@ -988,9 +997,11 @@ async function main(): Promise<void> {
       copy.addEventListener("click", () => void copyDiagnostics(copy, status));
       node.appendChild(copy);
     }
-    log.appendChild(node);
-    updateEmpty();
-    scrollToEnd();
+    parent.appendChild(node);
+    if (parent === log) {
+      updateEmpty();
+      scrollToEnd();
+    }
     return node;
   }
 
@@ -1014,34 +1025,42 @@ async function main(): Promise<void> {
     empty.hidden = !(session || connecting) || log.childElementCount > 0 || busyCards;
     // "Your key works" greets the first new chat only.
     if (log.childElementCount > 0) el("key-works").hidden = true;
-    // On iPhone the starters live in the docked composer (src/panel/dock.ts).
+    pageTools.hidden = STANDALONE || empty.hidden;
     document.documentElement.toggleAttribute("data-chat-empty", !empty.hidden);
     siteSuggestions.hidden = empty.hidden || !siteSuggestions.childElementCount;
   }
 
   async function restoreConversation(): Promise<void> {
-    if (!storage || !conv) return;
-    const entries = await loadConversation(storage, settings.retention, Date.now(), conv).catch(() => []);
+    const id = await convRead;
+    if (!storage || !id || threadVersion) return;
+    conv = id;
+    const entries = await loadConversation(storage, settings.retention, Date.now(), id, { privateTab }).catch(() => []);
+    if (threadVersion || conv !== id) return;
     showEntries(entries);
     if (entries.length) trace("conversation:restored " + entries.length);
-    // Again after layout and images settle, so the newest message is in view.
-    requestAnimationFrame(scrollToEnd);
-    window.addEventListener("load", scrollToEnd, { once: true });
+    // Let layout settle without pulling someone who has already scrolled back.
+    if (entries.length) requestAnimationFrame(followEnd);
   }
 
   /** Shows saved entries as the thread and sets the model's context from them. */
   function showEntries(entries: HistoryEntry[]): void {
     history.length = 0;
+    const batch = document.createDocumentFragment();
     for (const e of entries) {
       const mode = e.kind === "agent" ? "Scout mode" : e.kind === "coupons" ? "Find coupons" : undefined;
-      addMessage("user", starterLabel(e.question), mode ? { mode } : {});
+      addMessage("user", starterLabel(e.question), mode ? { mode } : {}, batch);
       const chat = !e.kind || e.kind === "chat";
-      const answer = addMessage("assistant", e.answer, chat ? { sources: e.sources ?? [] } : {});
+      const answer = addMessage("assistant", e.answer, chat ? { sources: e.sources ?? [] } : {}, batch);
       if (chat) {
         history.push({ role: "user", content: e.question }, { role: "assistant", content: e.answer });
         answer.appendChild(answerActions(answer, e));
       }
       turns.push(chat ? { bubble: answer, entry: e } : { entry: e });
+    }
+    if (entries.length) {
+      log.appendChild(batch);
+      updateEmpty();
+      scrollToEnd();
     }
     history.splice(0, Math.max(0, history.length - CONTEXT_TURNS * 2));
     const lastChat = [...entries].reverse().find((e) => !e.kind || e.kind === "chat");
@@ -1049,8 +1068,21 @@ async function main(): Promise<void> {
   }
 
   function clearThread(): void {
+    threadVersion++;
+    pendingThread = undefined;
+    resetThreadView();
+  }
+
+  function resetThreadView(): void {
+    couponBuffer = null;
+    couponLost = null;
+    clearTabs();
+    for (const view of views.values()) {
+      if (view.typing !== null) cancelAnimationFrame(view.typing);
+    }
     store.clear();
     views.clear();
+    jumpLatest.hidden = true;
     turns.length = 0;
     hideSourceCard();
     log.replaceChildren();
@@ -1060,9 +1092,37 @@ async function main(): Promise<void> {
     updateEmpty();
   }
 
+  /** A fast Send waits for this selection. Older completions must never
+   * release the wait for a newer selection. */
+  async function trackThread(loading: Promise<void>): Promise<void> {
+    pendingThread = loading;
+    try {
+      await loading;
+    } finally {
+      if (pendingThread === loading) pendingThread = undefined;
+    }
+  }
+
+  function freshConversation(): Promise<void> {
+    const version = threadVersion;
+    if (!storage) {
+      conv = newConversationId(Date.now());
+      return Promise.resolve();
+    }
+    return trackThread(startNewConversation(storage, tab.id, Date.now(), tab.incognito)
+      .then((next) => { if (version === threadVersion) conv = next; })
+      .catch(() => {
+        if (version !== threadVersion) return;
+        // A failed mapping must not silently append to the previous chat.
+        conv = newConversationId(Date.now());
+        status.textContent = "Could not save the new chat on this tab.";
+      }));
+  }
+
   // Chat history cleared from another Scout window (the Mac page or another
   // window's panel): this thread goes too, unless an answer or run is still going.
   browser.storage?.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes.ratings) ratingsLoad = null;
     const change = changes[HISTORY_KEY];
     const emptied = change && (change.newValue === undefined || (Array.isArray(change.newValue) && !change.newValue.length));
     if (area !== "local" || !emptied) return;
@@ -1072,8 +1132,12 @@ async function main(): Promise<void> {
 
   // ---------- Session (provider + key) ----------
   let fallbackNotice: HTMLElement | null = null;
-  const sessionReady = async (): Promise<void> => {
+  const sessionReady = async (): Promise<boolean> => {
+    const version = threadVersion;
     if (!session && connecting) await connecting;
+    if (version !== threadVersion) return false;
+    if (pendingThread) await pendingThread;
+    return version === threadVersion;
   };
 
   // record=false after Delete all data, so no new diagnostics land in the
@@ -1082,10 +1146,10 @@ async function main(): Promise<void> {
     if (record) startRun("startup", { provider: settings.provider, model: settings.model });
     else current = disabledRun;
     // Asked alongside the Keychain read: chat uses Apple's model with or without a key.
-    const appleCheck: Promise<AppleStatus> = TARGET === "safari" ? appleStatus(nativeSend) : Promise.resolve({ available: false, reason: "not_safari" });
-    // Read again on every connect, so a switch turned off in another Scout
-    // window (or before an update) is never lost to a stale copy here.
-    const appleRead = storage
+    const first = firstKeys !== null;
+    const appleCheck = first ? firstApple : checkApple();
+    // Later reconnects must pick up changes made in Settings.
+    const appleRead = storage && !first
       ? storage.get(APPLE_FIRST_KEY).then((g) => (appleFirstOn = g[APPLE_FIRST_KEY] !== false)).catch(() => appleFirstOn)
       : Promise.resolve(appleFirstOn);
     const keys = await (firstKeys ?? readKeys());
@@ -1138,7 +1202,7 @@ async function main(): Promise<void> {
     // Debug builds: Find coupons also uses the local mock server when it is on (the worker does the same for tasks).
     let mockUrl: string | null = null;
     if (__SCOUT_DEBUG__ && storage && found.settings.provider === "anthropic") {
-      mockUrl = mockServerUrl((await storage.get(DEV_MOCK_KEY).catch(() => ({}) as Record<string, unknown>))[DEV_MOCK_KEY]);
+      mockUrl = mockServerUrl((first ? early : await storage.get(DEV_MOCK_KEY).catch(() => none))[DEV_MOCK_KEY]);
     }
     session = {
       settings: found.settings,
@@ -1181,6 +1245,7 @@ async function main(): Promise<void> {
   function setMode(next: Mode): void {
     for (const i of modeInputs) i.checked = i.value === next;
     syncSegmented(modeInputs);
+    el("compare-tabs").hidden = next !== "chat" || STANDALONE;
     modeChip.hidden = next !== "scout";
     question.placeholder = next === "scout" ? "Tell Scout what to do" : ASK_HINT;
     send.setAttribute("aria-label", next === "scout" ? "Start task" : "Send");
@@ -1194,18 +1259,33 @@ async function main(): Promise<void> {
   // Unsent text comes back when the panel reopens on this tab (owner request
   // 2026-11-01; src/panel/draft.ts). Every change to the box, typed or set by
   // Scout (cleared on send, dictation), goes through autosize, which saves it.
-  const savedDraft = await draftRead;
-  const drafts = storage ? new DraftSaver((t) => saveDraft(storage, tabKey(tab.id), t, Date.now()), savedDraft) : null;
-  const autosize = (): void => {
+  const slot = await draftSlot;
+  const draftSaver = (initial: string) => storage && slot ? new DraftSaver((t) => saveDraft(storage, slot, t, Date.now()), initial) : null;
+  let drafts = draftSaver("");
+  let edited = false;
+  const sizeQuestion = (): void => {
     question.style.height = "auto";
     question.style.height = Math.min(question.scrollHeight, 140) + "px";
+  };
+  const autosize = (): void => {
+    edited = true;
+    sizeQuestion();
     drafts?.changed(question.value);
   };
   question.addEventListener("input", autosize);
-  if (savedDraft && !question.value) {
-    question.value = savedDraft;
-    autosize();
-  }
+  // Let people type while the per-tab read is pending. Their edits win.
+  const restoreDraft = async (): Promise<void> => {
+    const saved = await draftRead;
+    if (!saved || threadVersion) return;
+    if (edited || question.value) {
+      // The user may have typed and cleared the box during a slow read.
+      if (storage && slot && !question.value) await saveDraft(storage, slot, "", Date.now()).catch(() => undefined);
+      return;
+    }
+    drafts = draftSaver(saved);
+    question.value = saved;
+    sizeQuestion();
+  };
   // The panel closing (another tab, a tap on the page) saves what's typed at once.
   const flushDraft = (): void => void drafts?.flush(question.value);
   window.addEventListener("pagehide", flushDraft);
@@ -1226,6 +1306,7 @@ async function main(): Promise<void> {
 
   function closePlus(focusButton = false): void {
     plusMenu.hidden = true;
+    pageActions.inert = false;
     plus.setAttribute("aria-expanded", "false");
     if (focusButton) plus.focus();
   }
@@ -1233,6 +1314,7 @@ async function main(): Promise<void> {
     closeModelMenu();
     const open = plusMenu.hidden;
     plusMenu.hidden = !open;
+    pageActions.inert = !!open;
     plus.setAttribute("aria-expanded", String(open));
     if (open) plusMenu.querySelector<HTMLButtonElement>("button")?.focus();
   });
@@ -1452,8 +1534,7 @@ async function main(): Promise<void> {
     // The ask box stays editable while Scout answers, so the next question can
     // be typed; ask() and runTask() hold Enter until the answer ends (owner, 2026-10-25).
     for (const i of modeInputs) i.disabled = busy;
-    for (const c of empty.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
-    for (const c of siteSuggestions.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
+    for (const c of pageActions.querySelectorAll<HTMLButtonElement>("button")) c.disabled = busy;
     if (busy && document.activeElement !== question) stop.focus();
     else if (!matchMedia("(pointer: coarse)").matches) question.focus();
   }
@@ -1464,10 +1545,11 @@ async function main(): Promise<void> {
   // ---------- Attached tabs (Part 2, spec 6): only tabs the user picks ----------
   // Picked by typing @, shown as chips above the field,
   // and sent with every question until removed. Nothing else is read.
-  const { loadTabs, closeMentions, mentionKey } = tabPicker({
+  const { clearTabs, closeMentions, mentionKey } = tabPicker({
     question,
     status,
     attached,
+    closePlus,
     listTabs,
     enabled: () => mode() === "chat" && !STANDALONE,
     autosize,
@@ -1546,6 +1628,9 @@ async function main(): Promise<void> {
     /** The pending animation frame of the reveal, if any. */
     typing: number | null;
     typedAt: number;
+    finishRate?: number;
+    painted?: number;
+    render?: ReturnType<typeof markdownStream>;
     /** A Summarize starter, for the step wording. */
     summary?: boolean;
     /** The panel's own step (reading the page, then waiting); a step the server reports wins. */
@@ -1571,16 +1656,33 @@ async function main(): Promise<void> {
     const m = store.get(id);
     if (!v || !m) return;
     const text = v.prefix + m.text;
-    // A stopped or failed answer shows what arrived at once.
-    if (m.stopped || m.status === "error") v.shown = text.length;
+    // Ease out a final buffered burst instead of replacing a few words with
+    // several screens of text in a single frame. Short replies finish at once.
+    if (v.closed && text.length - v.shown > 120) v.finishRate ??= (text.length - v.shown) / 650;
+    if ((v.closed && !v.finishRate) || m.stopped || m.status === "error" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (v.typing !== null) cancelAnimationFrame(v.typing);
+      v.typing = null;
+      v.shown = text.length;
+    }
     const cut = cutAt(text, v.shown);
     if (cut < text.length && v.typing === null) {
-      v.typedAt = performance.now();
+      if (!v.typedAt) v.typedAt = performance.now();
       v.typing = requestAnimationFrame((t) => typeOn(id, t));
     }
+    if (cut >= text.length) v.typedAt = 0;
+    // Multiple deltas can arrive between paints. Rebuilding the same Markdown
+    // on every event is particularly expensive on iPhone.
+    if (cut > 0 && cut === v.painted && cut < text.length) return;
+    v.painted = cut;
+    if (v.bubble === log.lastElementChild) observeScroll();
     const visible = text.slice(0, cut);
-    if (visible) renderMarkdown(document, v.bubble, visible, { sources: allSources(v, m) });
-    else if (m.status === "error" || m.status === "complete") v.bubble.textContent = "";
+    if (visible) {
+      if (!v.render) {
+        v.bubble.setAttribute("aria-busy", "true");
+        v.render = markdownStream(document, v.bubble);
+      }
+      v.render(visible, { sources: allSources(v, m) });
+    } else if (m.status === "error" || m.status === "complete") v.bubble.textContent = "";
     // Plain-English steps until the first words (owner, 2026-11-08); after Apple's
     // model couldn't answer, "Looking deeper" shows the work goes on (owner, 2026-10-27).
     else {
@@ -1596,7 +1698,19 @@ async function main(): Promise<void> {
       const askKey = byApple ? () => void ask(v.question, { redoOf: { bubble: v.bubble, answer: text } }) : undefined;
       v.bubble.appendChild(answerActions(v.bubble, { question: v.question, answer: text, sources: allSources(v, m) }, askKey));
     }
-    followEnd();
+    // The provider can finish before the last reveal frame. Only release
+    // after both, so reopening never replays a partial answer or its controls.
+    if (v.closed && cut >= text.length) {
+      v.bubble.removeAttribute("aria-busy");
+      v.render = undefined;
+      views.delete(id);
+      store.release(id);
+    }
+    // Follow the first screen, then leave the opening lines where the reader
+    // can see them. Don't let an older reveal move a newer conversation.
+    if (v.bubble !== log.lastElementChild) return;
+    if (visible) followAnswer(v.bubble);
+    else followEnd();
   }
 
   /** One frame of the steady reveal of a streamed answer. */
@@ -1606,7 +1720,8 @@ async function main(): Promise<void> {
     if (!v || !m) return;
     v.typing = null;
     const full = (v.prefix + m.text).length;
-    v.shown = nextShown(v.shown, full, now - v.typedAt);
+    const elapsed = Math.max(0, now - v.typedAt);
+    v.shown = v.finishRate ? Math.min(full, v.shown + elapsed * v.finishRate) : nextShown(v.shown, full, elapsed);
     v.typedAt = now;
     renderView(id);
   }
@@ -1939,7 +2054,8 @@ async function main(): Promise<void> {
     // Pasted images go with a new question (and again with its Continue).
     const images = opts.continueOf ? (opts.continueOf.images ?? []) : opts.redoOf ? [] : pending.slice();
     const trimmed = questionFor(typed, images.length);
-    await sessionReady();
+    const version = threadVersion;
+    if (!(await sessionReady())) return;
     if (!trimmed || activeChat || couponRun || task || !session) return;
     const s = session;
     // Apple's on-device model can't see images; without a key there is no one to hand them to.
@@ -1950,14 +2066,21 @@ async function main(): Promise<void> {
     }
     // Apple's on-device model sends nothing off the device, so there is nothing to consent to.
     if (!s.apple && !consent.has(s.settings.provider) && !(await allowSharing(s.settings.provider))) return;
+    if (version !== threadVersion || activeChat || couponRun || task) return;
     const cont = opts.continueOf;
     const redo = opts.redoOf;
-    const extra = cont || redo || STANDALONE ? [] : [...attached.values()];
+    const comparing = !cont && !STANDALONE && trimmed.startsWith(COMPARE_QUESTION);
+    const extra = cont || (redo && !comparing) || STANDALONE ? [] : [...attached.values()];
+    if (comparing && !extra.length) {
+      status.textContent = "Choose at least one other tab with Compare tabs.";
+      return;
+    }
     // Asked first: the permission prompt needs this click's user gesture.
     let granted = extra.length === 0;
     if (!granted) {
       const origins = [...new Set(extra.map((t) => new URL(t.url).origin + "/*"))];
       granted = await browser.permissions.request({ origins }).catch(() => false);
+      if (version !== threadVersion || activeChat || couponRun || task) return;
     }
     const isSummary = trimmed === SUMMARIZE_QUESTION || trimmed === VIDEO_SUMMARY_PROMPT || trimmed === INSTAGRAM_SUMMARY_PROMPT;
     // A general question goes without the page (src/chat/intent.ts); the page
@@ -1967,7 +2090,7 @@ async function main(): Promise<void> {
       ? "chat"
       : cont || redo
         ? (lastScope ?? "page")
-        : isSummary || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
+        : comparing || isSummary || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
           ? "page"
           : images.length
             ? "general"
@@ -2034,7 +2157,15 @@ async function main(): Promise<void> {
       const ctx = await request<ContextReply>(
         toWorker,
         "context.read",
-        { ...(tab.id !== undefined ? { current_tab: tab.id } : {}), attached: granted ? extra.map((t) => t.id) : [], include_current: !STANDALONE && scope === "page" },
+        {
+          ...(tab.id !== undefined ? { current_tab: tab.id } : {}),
+          attached: granted ? extra.map((t) => t.id) : [],
+          selected: [
+            ...(comparing && tab.id !== undefined && tab.url ? [{ id: tab.id, url: tab.url }] : []),
+            ...(granted ? extra.map(({ id, url }) => ({ id, url })) : []),
+          ],
+          include_current: scope === "page",
+        },
         { timeoutMs: 15_000 },
       ).catch(() => null);
       pages = ctx?.pages ?? [];
@@ -2047,7 +2178,7 @@ async function main(): Promise<void> {
       current.page(readOk(cur?.status) ? pages[0]?.url : undefined);
       trace(scope === "general" ? "page:not needed" : readOk(cur?.status) ? "page:read ok" : "page:read failed");
       if (!STANDALONE && scope === "page" && ctx?.read_current !== false && !readOk(cur?.status)) status.textContent = "Could not read this page. Answering without it.";
-      v.scope = [...(!STANDALONE && ctx?.read_current !== false && tab.id !== undefined ? [tab.id] : []), ...extra.map((t) => t.id)];
+      v.scope = [...(!STANDALONE && ctx?.read_current !== false && tab.id !== undefined ? [tab.id] : []), ...extra.filter((t) => granted && readOk(shared.find((x) => x.tab_id === t.id)?.status)).map((t) => t.id)];
       v.sources = pages.map((p) => ({ url: p.url, title: p.title, kind: "page", snippet: snippetOf(p.text) }));
       v.shared = shared.map((t) => ({ title: attached.get(t.tab_id)?.title || t.title, host: t.host, status: t.status }));
       for (const t of extra) if (!shared.some((x) => x.tab_id === t.id)) v.shared.push({ title: t.title, host: hostOf(t.url) ?? "", status: "failed" });
@@ -2055,6 +2186,16 @@ async function main(): Promise<void> {
       // Named in the conversation, not only the status line, which the answer's
       // cost line overwrites. iOS Safari cannot read background tabs (seen in T018).
       const missed = extra.filter((t) => !readOk(shared.find((x) => x.tab_id === t.id)?.status));
+      if (comparing && (!readOk(cur?.status) || missed.length || pages.length < 2)) {
+        const names = [...(!readOk(cur?.status) ? ["this page"] : []), ...missed.map((t) => t.title)];
+        store.lose(id, "Comparison paused. Could not read " + (names.join(", ") || "two pages") + ". Check site access or change the selected tabs.");
+        finalize(id);
+        if (!question.value) {
+          question.value = typed;
+          autosize();
+        }
+        return;
+      }
       if (missed.length) {
         addMessage(
           "error",
@@ -2075,6 +2216,7 @@ async function main(): Promise<void> {
         {
           message_id: id,
           conv,
+          ...(privateTab !== undefined ? { private_tab: privateTab } : {}),
           // Apple first; a Continue goes straight to the key's model.
           ...(v.appleFirst
             ? { provider: s.settings.provider, model: APPLE_MODEL, fallback: { provider: s.settings.provider, model: s.settings.model, ...(s.effort ? { effort: s.effort } : {}) } }
@@ -2106,7 +2248,9 @@ async function main(): Promise<void> {
   /** A reopened panel picks up answers still running in this conversation. */
   async function resumeActive(): Promise<void> {
     if (!conv || !port) return;
+    const version = threadVersion;
     const got = await request<{ messages: Array<{ message_id: string; question: string; last_seq: number }> }>(toWorker, "chat.active", { conv }, { timeoutMs: 3_000 }).catch(() => null);
+    if (version !== threadVersion) return;
     for (const a of got?.messages ?? []) {
       if (views.has(a.message_id) || activeChat) continue;
       addMessage("user", starterLabel(a.question));
@@ -2133,6 +2277,10 @@ async function main(): Promise<void> {
   // task.status.
   type Entry = { text: string; status: string };
   interface TaskUi {
+    workflow?: boolean;
+    stage?: string;
+    pauseButton?: HTMLButtonElement;
+    poll?: ReturnType<typeof setInterval>;
     id: string;
     goal: string;
     source: "panel" | "chat";
@@ -2170,7 +2318,7 @@ async function main(): Promise<void> {
 
   function refreshHead(): void {
     if (!task) return;
-    task.headText.textContent = stateLabel(task.state) + " " + elapsedText(Date.now() - task.startedAt);
+    task.headText.textContent = (task.stage ? task.stage + " · " : "") + stateLabel(task.state) + " " + elapsedText(Date.now() - task.startedAt);
   }
 
   function logItem(text: string, statusOf: string): HTMLLIElement {
@@ -2185,6 +2333,19 @@ async function main(): Promise<void> {
     t.stepsList.appendChild(logItem(e.text, e.status));
     const n = t.stepsList.childElementCount;
     t.stepsSummary.textContent = "Steps (" + n + ")";
+    if (e.status === "note" && e.text.startsWith("Link visits: ")) {
+      t.stage = e.text.slice("Link visits: ".length).replace(" complete.", " visits");
+      refreshHead();
+      return;
+    }
+    if (e.status === "note" && /^Step [0-9]+ of [0-9]+$/.test(e.text)) {
+      t.stage = e.text;
+      t.group = null;
+      const title = document.createElement("strong");
+      title.textContent = e.text;
+      t.body.insertBefore(title, t.stepsList.parentElement);
+      return;
+    }
     if (e.status === "say") {
       t.group = null;
       const p = document.createElement("p");
@@ -2221,11 +2382,29 @@ async function main(): Promise<void> {
     // Other notes ("Started: …") stay in the Steps list only.
   }
 
+  // Map known runner notes to fixed labels. Notes can contain goals, hosts,
+  // workflow inputs and browser errors, so never copy the note itself.
+  function noteCode(text: string): string {
+    if (text.startsWith("Started: ")) return "start";
+    if (text.startsWith("Overlay could not be shown")) return "overlay-failed";
+    if (text.startsWith("Waiting for the tab and page addresses to match.")) return "url-mismatch";
+    if (text.startsWith("The page changed.")) return "page-changed";
+    if (text.startsWith("Checking the page again because the model")) return "invalid-response";
+    if (text.startsWith("Checking for another route.")) return "alternate-route";
+    if (text.startsWith("Paused: ")) return "paused";
+    if (text.startsWith("Human check done.")) return "human-check-done";
+    if (text.startsWith("Link visits:")) return "link-visits";
+    if (text.startsWith("Link visit stopped:")) return "link-visit-stopped";
+    return "other";
+  }
+
   function appendTaskLog(text: string, statusOf: string): void {
     if (!task) return;
+    if (statusOf === "note") trace("step:note " + noteCode(text));
     const e = { text, status: statusOf };
     task.entries.push(e);
     renderEntry(task, e);
+    if (task.workflow) refreshHead();
     followEnd();
   }
 
@@ -2269,12 +2448,54 @@ async function main(): Promise<void> {
     return t;
   }
 
+  // A very fast run can finish before task.start returns. A sleeping Safari
+  // worker can also disappear between two events. Reconcile with its snapshot.
+  async function syncTask(t: TaskUi): Promise<void> {
+    if (task !== t || tab.id === undefined) return;
+    const prompt = t.promptId;
+    const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3000 }).catch(() => null);
+    if (!got || task !== t) return;
+    const saved = got.task;
+    if (!saved || saved.task_id !== t.id) {
+      t.resolve({ status: "error", summary: t.workflow ? "Scout lost the running workflow. Review its checkpoint in Workflows before continuing." : "Scout lost connection to this task. Check the page before trying again.", usage: { inputTokens: 0, outputTokens: 0 } });
+      return;
+    }
+    t.startedAt = saved.startedAt;
+    if (saved.pauseAfterStep && t.pauseButton) t.pauseButton.hidden = true;
+    if (saved.log.length > t.entries.length) {
+      for (const item of saved.log.slice(t.entries.length)) appendTaskLog(item.text, item.status);
+    }
+    if (saved.done) return t.resolve(saved.done);
+    if (prompt !== t.promptId) return; // A newer confirmation or decision arrived on the port.
+    if (saved.prompt && saved.prompt.prompt_id !== t.promptId) showConfirm(saved.prompt);
+    if (!saved.prompt && t.promptId) hideConfirm();
+    setTaskState(saved.state);
+  }
+
   function showTrace(t: TaskUi): void {
     task = t;
     // The head moves while the task works, like a coupon run's (owner item 14).
     t.head.insertAdjacentHTML("afterbegin", PULSE);
     refreshHead();
     t.timer = setInterval(refreshHead, 1000);
+    if (t.workflow) {
+      const pause = document.createElement("button");
+      t.pauseButton = pause;
+      pause.className = "btn";
+      pause.type = "button";
+      pause.textContent = "Pause after this step";
+      pause.onclick = async () => {
+        pause.disabled = true;
+        const reply = await request<{ accepted: boolean }>(toWorker, "task.pauseAfterStep", { task_id: t.id }).catch(() => null);
+        if (reply?.accepted) {
+          pause.hidden = true;
+          status.textContent = "Scout will pause before the next step.";
+        } else pause.disabled = false;
+      };
+      t.node.append(pause);
+    }
+    void syncTask(t);
+    t.poll = setInterval(() => void syncTask(t), 5000);
     syncComposer();
     plus.disabled = modelPill.disabled = true;
     for (const i of modeInputs) i.disabled = true;
@@ -2288,7 +2509,9 @@ async function main(): Promise<void> {
   function finishTrace(t: TaskUi, statusOf: string): void {
     if (t.timer) clearInterval(t.timer);
     t.timer = null;
-    const word = statusOf === "done" ? "Finished" : statusOf === "stopped" ? "Stopped" : "Ended";
+    if (t.poll) clearInterval(t.poll);
+    t.pauseButton?.remove();
+    const word = statusOf === "paused" ? "Paused" : statusOf === "done" ? "Finished" : statusOf === "stopped" ? "Stopped" : "Ended";
     t.head.querySelector(".pulse")?.remove();
     t.headText.textContent = word + " " + elapsedText(Date.now() - t.startedAt);
     hideConfirm();
@@ -2306,7 +2529,7 @@ async function main(): Promise<void> {
     refreshHead();
   }
 
-  function showConfirm(p: { prompt_id: string; what: string; site: string; reason: string; preapproved: boolean; always?: boolean }): void {
+  function showConfirm(p: { confirmationKind?: unknown; prompt_id: string; what: string; site: string; reason: string; preapproved: boolean; always?: boolean }): void {
     if (!task) return;
     task.promptId = p.prompt_id;
     confirmWhat.textContent = p.what + (p.site ? " on " + p.site : "");
@@ -2317,7 +2540,8 @@ async function main(): Promise<void> {
     status.textContent = "Waiting for your answer.";
     scrollToEnd();
     confirmDeny.focus();
-    trace("confirm:asked");
+    const kind = SENSITIVE_KINDS.find(k => k === p.confirmationKind);
+    trace("confirm:asked " + (kind ?? "unknown"));
   }
 
   function hideConfirm(): void {
@@ -2345,21 +2569,24 @@ async function main(): Promise<void> {
     }
   });
 
+  function taskCostLine(model: string, usage: Usage): string {
+    return usage.estimatedUsd === undefined ? formatCostLine(model, usage) : "Estimated cost: " + formatUsd(usage.estimatedUsd);
+  }
+
   function onTaskEvent(p: Record<string, unknown>): void {
     const id = p.task_id as string;
+    if (p.kind === "started" && p.scheduled && !task && !activeChat && !couponRun) {
+      void resumeTask(id);
+      return;
+    }
     if (!task || task.id !== id) return;
     switch (p.kind) {
       case "log": {
         const text = String(p.text ?? "");
         const logStatus = String(p.status ?? "note");
         appendTaskLog(text, logStatus);
-        // Diagnostics: the overlay's failure reason (app-generated, never page text).
-        if (text.startsWith("Overlay could not be shown")) trace("task:overlay-failed " + (/\(([^)]*)\)/.exec(text)?.[1] ?? ""));
-        // Each step Scout mode took. Step lines name the action and its target
-        // (never typed text, see describeAction); Scout's own remarks and the
-        // goal are left out, since they can quote the page or the question.
-        else if (logStatus === "say" || logStatus === "note") trace("step:" + logStatus);
-        else trace("step:" + logStatus + " " + text.replace(/\s+/g, " ").slice(0, 160));
+        if (logStatus === "say") trace("step:say");
+        else if (logStatus !== "note") trace("step:" + logStatus + " " + text.replace(/\s+/g, " ").slice(0, 160));
         break;
       }
       case "state": {
@@ -2369,7 +2596,7 @@ async function main(): Promise<void> {
         break;
       }
       case "confirm":
-        showConfirm({ prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
+        showConfirm({ confirmationKind: p.confirmationKind, prompt_id: String(p.prompt_id), what: String(p.what ?? ""), site: String(p.site ?? ""), reason: String(p.reason ?? ""), preapproved: p.preapproved === true, always: p.always !== false });
         break;
       case "done": {
         const usage: Usage = {
@@ -2378,6 +2605,7 @@ async function main(): Promise<void> {
           ...(p.cache_read_tokens ? { cacheReadTokens: Number(p.cache_read_tokens) } : {}),
           ...(p.cache_write_tokens ? { cacheWriteTokens: Number(p.cache_write_tokens) } : {}),
         };
+        if (typeof p.estimatedUsd === "number") usage.estimatedUsd = p.estimatedUsd;
         task.resolve({ status: String(p.status ?? "error"), summary: String(p.summary ?? ""), usage });
         break;
       }
@@ -2393,7 +2621,7 @@ async function main(): Promise<void> {
   }
 
   /** Starts a task on this tab and resolves with its outcome. Null when it did not start (the reason was shown). */
-  async function startTask(goal: string, source: "panel" | "chat"): Promise<{ status: string; summary: string; usage: Usage } | null> {
+  async function startTask(goal: string, source: "panel" | "chat", workflow?: WorkflowRun): Promise<{ status: string; summary: string; usage: Usage } | null> {
     if (task || tab.id === undefined) return null;
     if (!port) {
       addMessage("error", "Scout's background worker is not running. Close Scout and open it again.");
@@ -2404,9 +2632,19 @@ async function main(): Promise<void> {
     // Watch this tab's events on the port now, in case the watch sent when the
     // port opened reached the worker before it was listening.
     watchTab();
+    // Keep the current request distinct from prior context. Only include the
+    // uninterrupted Scout exchange in this thread, never model replies or page text.
+    const previousGoals: string[] = [];
+    if (source === "panel" && !workflow) {
+      for (const { entry } of turns.slice(-4).reverse()) {
+        if (entry.kind !== "agent" || (entry.conv && entry.conv !== conv)) break;
+        previousGoals.unshift(entry.question.slice(0, 1000));
+      }
+      trace("task:request chars=" + goal.length + " previous=" + previousGoals.length);
+    }
     let started: { task_id: string };
     try {
-      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source }, { timeoutMs: 15_000 });
+      started = await request<{ task_id: string }>(toWorker, "task.start", { tab_id: tab.id, goal, conv, source, ...(previousGoals.length ? { previousGoals } : {}), ...(tab.incognito ? { incognito: true } : {}), ...(workflow ? { workflow } : {}) }, { timeoutMs: 15_000 });
     } catch (err) {
       const msg = err instanceof BridgeError ? err.message : "Could not start the task. Reload the page and try again.";
       addMessage("error", msg);
@@ -2415,7 +2653,7 @@ async function main(): Promise<void> {
     }
     let resolve: TaskUi["resolve"] = () => undefined;
     const finished = new Promise<{ status: string; summary: string; usage: Usage }>((r) => (resolve = r));
-    const t: TaskUi = { ...buildTrace([], "running", Date.now()), id: started.task_id, goal, source, promptId: null, resolve, finished };
+    const t: TaskUi = { ...buildTrace([], "running", Date.now()), id: started.task_id, workflow: !!workflow, goal, source, promptId: null, resolve, finished };
     showTrace(t);
     stop.focus();
     const out = await finished;
@@ -2425,9 +2663,10 @@ async function main(): Promise<void> {
   }
 
   // The composer's Scout mode: a user message, the task, then its outcome in the thread.
-  async function runTask(goal: string): Promise<void> {
+  async function runTask(goal: string, workflow?: WorkflowRun): Promise<void> {
     const trimmed = goal.trim();
-    await sessionReady();
+    const version = threadVersion;
+    if (!(await sessionReady())) return;
     if (!trimmed || activeChat || couponRun || task || !session) return;
     // Both would use the page at once.
     if (couponAway && couponAway.state !== "done") {
@@ -2437,17 +2676,31 @@ async function main(): Promise<void> {
     const s = session;
     if (s.apple) return needsKey("Scout mode");
     if (!consent.has(s.settings.provider) && !(await allowSharing(s.settings.provider))) return;
+    if (version !== threadVersion || activeChat || couponRun || task) return;
     // No per-task question (owner decision 2026-10-17): sending the task starts it.
     startRun("agent", { mock: s.mock === true, provider: s.settings.provider, model: s.settings.model });
+    if (!tab.incognito) {
+      const run = current;
+      run.page(tab.url);
+      // A previous task may have navigated since this panel opened.
+      void activeTab().then((now) => {
+        if (now.id === tab.id && !now.incognito) run.page(now.url);
+      });
+    }
     addMessage("user", trimmed, { mode: "Scout mode" });
-    question.value = "";
-    autosize();
-    const out = await startTask(trimmed, "panel");
+    if (!workflow || question.value.startsWith("/")) {
+      question.value = "";
+      autosize();
+    }
+    const out = await startTask(trimmed, "panel", workflow);
     if (!out) return;
+    if (!workflow && version === threadVersion && out.status !== "stopped") {
+      turns.push({ entry: { at: Date.now(), question: trimmed, answer: out.summary, kind: "agent", conv } });
+    }
     // Stopped by the user: the trace already reads "Stopped", nothing more to show.
-    if (out.status !== "stopped") addMessage(out.status === "done" ? "assistant" : "error", out.summary);
+    if (out.status !== "stopped" || workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
     current.finish(out.status, out.summary, out.usage);
-    status.textContent = formatCostLine(s.settings.model, out.usage);
+    status.textContent = taskCostLine(s.settings.model, out.usage);
     if (!matchMedia("(pointer: coarse)").matches) question.focus();
   }
 
@@ -2473,16 +2726,17 @@ async function main(): Promise<void> {
   }
 
   /** A reopened panel: the task still running on this tab, with its log so far. */
-  async function resumeTask(): Promise<void> {
+  async function resumeTask(scheduledId?: string): Promise<void> {
     if (tab.id === undefined || !port || task) return;
     watchTab();
     const got = await request<{ task?: TaskView }>(toWorker, "task.status", { tab_id: tab.id }, { timeoutMs: 3_000 }).catch(() => null);
     const t0 = got?.task;
-    if (!t0 || t0.done) return;
+    if (!t0 || task || (t0.conv && t0.conv !== conv) || (scheduledId && t0.task_id !== scheduledId) || (t0.done && !scheduledId)) return;
+    const version = threadVersion;
     addMessage("user", t0.goal, { mode: "Scout mode" });
     let resolve: TaskUi["resolve"] = () => undefined;
     const finished = new Promise<{ status: string; summary: string; usage: Usage }>((r) => (resolve = r));
-    const t: TaskUi = { ...buildTrace(t0.log, t0.state, Date.now()), id: t0.task_id, goal: t0.goal, source: t0.source, promptId: null, resolve, finished };
+    const t: TaskUi = { ...buildTrace(t0.log, t0.state, t0.startedAt), workflow: !!t0.workflowId, id: t0.task_id, goal: t0.goal, source: t0.source, promptId: null, resolve, finished };
     showTrace(t);
     if (t0.prompt) showConfirm(t0.prompt);
     trace("task:resumed");
@@ -2490,8 +2744,11 @@ async function main(): Promise<void> {
     task = null;
     finishTrace(t, out.status);
     if (t0.source === "panel") {
-      if (out.status !== "stopped") addMessage(out.status === "done" ? "assistant" : "error", out.summary);
-      status.textContent = formatCostLine(activeSettings().model, out.usage);
+      if (!t.workflow && version === threadVersion && out.status !== "stopped") {
+        turns.push({ entry: { at: Date.now(), question: t0.goal, answer: out.summary, kind: "agent", conv } });
+      }
+      if (out.status !== "stopped" || t.workflow) addMessage(["done", "paused", "stopped"].includes(out.status) ? "assistant" : "error", out.summary);
+      status.textContent = taskCostLine(activeSettings().model, out.usage);
     }
   }
 
@@ -2517,6 +2774,7 @@ async function main(): Promise<void> {
     timer: ReturnType<typeof setInterval>;
     /** The last event applied; older ones (a replay overlapping live events) are skipped. */
     seq: number;
+    traceSeq: number;
     ask: { promptId: string; box: HTMLElement } | null;
   }
   let couponRun: CouponRun | null = null;
@@ -2581,7 +2839,7 @@ async function main(): Promise<void> {
    * part way through (every 30 codes or 1.5 minutes, owner 2026-10-27). The
    * composer's Stop (or the overlay's) answers it "no" in the worker.
    */
-  function showAsk(run: CouponRun, promptId: string, tried: number, check?: { seconds: number; best?: string }): void {
+  function showAsk(run: CouponRun, promptId: string, tried: number, check?: { seconds: number; best?: string }, noTotal = false): void {
     run.ask?.box.remove();
     const box = document.createElement("div");
     box.className = "more";
@@ -2591,7 +2849,9 @@ async function main(): Promise<void> {
     const p = document.createElement("p");
     p.id = "coupons-more-text";
     const codes = tried + " code" + (tried === 1 ? "" : "s");
-    p.textContent = !check
+    p.textContent = noTotal
+      ? "The site rejected " + codes + ". " + (check ? "Keep testing?" : "Search for more codes?")
+      : !check
       ? "We've tried " + codes + " and none lowered your total. Would you like Scout to search the web again, in other places, for more codes to test?"
       : check.best
         ? "Scout has tried " + codes + " in " + duration(check.seconds) + ". Best so far: " + check.best + ". Keep looking for a better one, or use this one?"
@@ -2682,6 +2942,7 @@ async function main(): Promise<void> {
       stepLines: new Map(),
       timer: setInterval(() => (t.headText.textContent = "Working " + elapsedText(Date.now() - startedAt)), 1000),
       seq: 0,
+      traceSeq: 0,
       ask: null,
     };
     t.headText.textContent = "Working " + elapsedText(Date.now() - startedAt);
@@ -2719,12 +2980,15 @@ async function main(): Promise<void> {
     const run = couponRun;
     if (!run) {
       if (couponBuffer) couponBuffer.push(p);
-      else if (couponAway) onAwayEvent(couponAway, p);
+      if (couponAway) onAwayEvent(couponAway, p);
       return;
     }
     const seq = Number(p.seq ?? 0);
-    if (seq <= run.seq) return;
-    run.seq = seq;
+    // WebKit can deliver an overlay diagnostic before the earlier result.
+    // A late trace must never suppress the checkpoint or completion event.
+    const cursor = p.kind === "trace" ? "traceSeq" : "seq";
+    if (seq <= run[cursor]) return;
+    run[cursor] = seq;
     switch (p.kind) {
       case "say": {
         const line = document.createElement("p");
@@ -2750,7 +3014,7 @@ async function main(): Promise<void> {
         break;
       }
       case "ask":
-        showAsk(run, String(p.prompt_id), Number(p.tried ?? 0), typeof p.seconds === "number" ? { seconds: p.seconds, ...(typeof p.best === "string" ? { best: p.best } : {}) } : undefined);
+        showAsk(run, String(p.prompt_id), Number(p.tried ?? 0), typeof p.seconds === "number" ? { seconds: p.seconds, ...(typeof p.best === "string" ? { best: p.best } : {}) } : undefined, p.noTotal === true);
         break;
       case "answered": {
         const ask = run.ask;
@@ -2791,7 +3055,8 @@ async function main(): Promise<void> {
   async function runCoupons(): Promise<void> {
     // One run per tab: Find coupons goes back to the one New chat left running.
     if (couponAway && couponAway.state !== "done") return backToCoupons();
-    await sessionReady();
+    const version = threadVersion;
+    if (!(await sessionReady())) return;
     if (activeChat || task || couponRun || !session || tab.id === undefined) return;
     if (couponAway) {
       couponAway = null;
@@ -2801,6 +3066,7 @@ async function main(): Promise<void> {
     if (s.apple) return needsKey("Find coupons");
     askSiteAccessOnce();
     if (!consent.has(s.settings.provider) && !(await allowSharing(s.settings.provider))) return;
+    if (version !== threadVersion || activeChat || couponRun || task) return;
     startRun("coupons", { mock: s.mock === true, provider: s.settings.provider, model: s.settings.model });
     current.page(tab.url);
     if (!port) {
@@ -2821,6 +3087,7 @@ async function main(): Promise<void> {
         "coupons.start",
         {
           tab_id: tab.id,
+          ...(tab.incognito ? { incognito: true } : {}),
           ...(tab.windowId !== undefined ? { window_id: tab.windowId } : {}),
           provider: s.settings.provider,
           model: s.settings.model,
@@ -2850,10 +3117,11 @@ async function main(): Promise<void> {
   /** The worker's run on this tab (running or just finished), and live events that came while asking. */
   async function readCouponRun(): Promise<{ run: CouponRunView; buffered: Array<Record<string, unknown>> } | null> {
     if (tab.id === undefined || !port) return null;
-    couponBuffer = [];
+    const buffered: Array<Record<string, unknown>> = [];
+    couponBuffer = buffered;
     watchTab();
     const got = await request<{ run?: CouponRunView; lost?: LostCouponRun }>(toWorker, "coupons.status", { tab_id: tab.id }, { timeoutMs: 5_000 }).catch(() => null);
-    const buffered = couponBuffer;
+    if (couponBuffer !== buffered) return null;
     couponBuffer = null;
     couponLost = got?.lost ?? null;
     return got?.run ? { run: got.run, buffered } : null;
@@ -2891,7 +3159,9 @@ async function main(): Promise<void> {
   /** A reopened panel: the coupon run still going on this tab, caught up to where it is. */
   async function resumeCoupons(): Promise<void> {
     if (couponRun) return;
+    const version = threadVersion;
     const got = await readCouponRun();
+    if (version !== threadVersion) return;
     if (!got) return showLostRun();
     if (couponRun) return;
     const r = got.run;
@@ -2947,6 +3217,7 @@ async function main(): Promise<void> {
   }
 
   function onAwayEvent(away: CouponAway, p: Record<string, unknown>): void {
+    if (away.state === "done") return;
     const next = p.kind === "done" ? "done" : p.kind === "ask" ? "ask" : p.kind === "answered" && away.state === "ask" ? "running" : away.state;
     if (next === away.state) return;
     away.state = next;
@@ -2972,20 +3243,44 @@ async function main(): Promise<void> {
       if (target === conv) return;
       sendCouponAway(conv, couponRun.ask ? "ask" : "running");
     }
+    clearThread();
+    conv = target;
+    await trackThread(loadSelectedChat(target, threadVersion));
+  }
+
+  async function loadSelectedChat(target: string, version: number): Promise<void> {
+    const current = (): boolean => version === threadVersion && conv === target;
+    const mapped = storage ? await reopenConversation(storage, tab.id, target, Date.now(), tab.incognito).catch(() => null) : target;
+    if (!current()) return;
+    if (!mapped && tab.incognito) {
+      threadVersion++;
+      conv = newConversationId(Date.now());
+      status.textContent = "Could not open this private chat.";
+      return;
+    }
+    const got = await readCouponRun();
+    if (!current()) return;
+    const r = got && (!got.run.conv || got.run.conv === target) ? got.run : null;
+    if (r && got) couponBuffer = got.buffered;
+    else if (got && (!got.run.done || couponAway?.conv === got.run.conv)) {
+      // Keep background progress live during the history read, even if the
+      // user switches away again before the selected chat finishes loading.
+      const other = got.run;
+      if (couponAway?.conv !== other.conv || couponAway?.state !== "done") {
+        sendCouponAway(other.conv ?? "", other.done ? "done" : other.prompt_id ? "ask" : "running");
+      }
+      for (const e of got.buffered) if (couponAway) onAwayEvent(couponAway, e);
+    }
+    const entries = storage ? await loadConversation(storage, settings.retention, Date.now(), target, { privateTab }).catch(() => []) : [];
+    if (!current()) return;
+    if (got && couponBuffer === got.buffered) couponBuffer = null;
     if (couponAway?.conv === target) {
       couponAway = null;
       renderCouponChip();
     }
-    clearThread();
-    conv = target;
-    if (storage) await reopenConversation(storage, tab.id, conv, Date.now(), tab.incognito).catch(() => undefined);
-    const got = await readCouponRun();
-    const r = got && (!got.run.conv || got.run.conv === conv) ? got.run : null;
-    const entries = storage ? await loadConversation(storage, settings.retention, Date.now(), conv).catch(() => []) : [];
     // A run the worker still has is replayed whole, so its saved summary is not shown twice.
     showEntries(r ? entries.filter((e) => !(e.kind === "coupons" && e.at >= r.started_at)) : entries);
     if (r && got) replayCouponRun(r, got.buffered);
-    else if (got && !got.run.done && !couponAway) sendCouponAway(got.run.conv ?? "", got.run.prompt_id ? "ask" : "running");
     else if (!got) showLostRun();
     status.textContent = "";
     updateEmpty();
@@ -3003,40 +3298,30 @@ async function main(): Promise<void> {
   const chatsBackdrop = el("chats-backdrop");
   const chatsList = el("chats-list");
   const chatsEmpty = el("chats-empty");
-  type RunRow = { tab_id: number; conv: string; site?: string; started_at: number; done: boolean; prompt_id?: string };
-
-  /** Private Browsing chats show only in their own tab; elsewhere they are left out. */
-  async function visibleConvs(): Promise<(c: string) => boolean> {
-    if (!storage) return () => true;
-    const got = await storage.get(PRIVATE_CONVS_KEY).catch(() => none);
-    const all = parsePrivateConvs(got[PRIVATE_CONVS_KEY]);
-    const mine = new Set(all[tabKey(tab.id)] ?? []);
-    if (tab.incognito) return (c) => mine.has(c);
-    const priv = new Set(Object.values(all).flat());
-    return (c) => !priv.has(c);
-  }
+  type RunRow = { tab_id: number; incognito?: boolean; conv: string; site?: string; started_at: number; done: boolean; prompt_id?: string };
 
   async function renderChats(): Promise<void> {
     // The worker first, so a run it lost and has just saved as a chat is in the history read after.
     const runs = port ? await request<{ runs: RunRow[] }>(toWorker, "coupons.list", {}, { timeoutMs: 5_000 }).then((r) => r.runs).catch(() => []) : [];
-    const [entries, visible] = await Promise.all([
-      storage ? loadHistory(storage, settings.retention, Date.now()).catch(() => []) : [],
-      visibleConvs(),
-    ]);
-    const chats = summarizeChats(entries, {
+    const snapshot = storage ? await loadPanelHistory(storage, settings.retention, Date.now(), privateTab).catch(() => null) : null;
+    const chats = summarizeChats(snapshot?.entries ?? [], {
       label: starterLabel,
       coupons: "Find coupons",
       agent: "Scout mode",
     });
     const live = new Map<string, RunRow>();
-    for (const r of runs) if (r.conv && !r.done) live.set(r.conv, r);
+    for (const r of runs) {
+      // The tab may have closed between listing runs and reading their owners.
+      if (r.incognito && (!tab.incognito || r.tab_id !== tab.id)) continue;
+      if (r.conv && !r.done && snapshot?.visible(r.conv)) live.set(r.conv, r);
+    }
     // A run's summary is saved when it ends, so a chat that is only a running search has no entry yet.
     for (const r of live.values()) {
       const c = chats.find((x) => x.conv === r.conv);
       if (c) c.at = Math.max(c.at, r.started_at);
       else chats.push({ conv: r.conv, title: "Find coupons", at: r.started_at, count: 0, ...(r.site ? { site: r.site } : {}) });
     }
-    const shown = chats.filter((c) => visible(c.conv)).sort((a, b) => (live.has(b.conv) ? 1 : 0) - (live.has(a.conv) ? 1 : 0) || b.at - a.at);
+    const shown = chats.sort((a, b) => (live.has(b.conv) ? 1 : 0) - (live.has(a.conv) ? 1 : 0) || b.at - a.at);
     chatsList.replaceChildren();
     const now = Date.now();
     for (const c of shown) {
@@ -3073,6 +3358,7 @@ async function main(): Promise<void> {
     }
     chatsEmpty.hidden = shown.length > 0;
     chatsEmpty.textContent =
+      storage && !snapshot ? "Could not load chats. Try again." :
       settings.retention === "off" ? "Chat history is off. Turn it on in Settings to see earlier chats here." : "No earlier chats yet.";
   }
 
@@ -3081,9 +3367,18 @@ async function main(): Promise<void> {
   // while the pointer or keyboard focus is on it.
   let undoBar: HTMLElement | undefined;
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
-  function offerUndo(bar: HTMLElement, text: string, restore: () => Promise<void>): void {
+  let removalVersion = 0;
+  let deletingAll = false;
+  function dismissUndo(): void {
     clearTimeout(undoTimer);
-    if (undoBar) undoBar.hidden = true;
+    if (!undoBar) return;
+    undoBar.hidden = true;
+    // Release the button's closure and its copy of the removed conversations.
+    undoBar.replaceChildren();
+    undoBar = undefined;
+  }
+  function offerUndo(bar: HTMLElement, text: string, restore: () => Promise<void>): void {
+    dismissUndo();
     const say = document.createElement("span");
     say.textContent = text;
     const b = document.createElement("button");
@@ -3091,8 +3386,8 @@ async function main(): Promise<void> {
     b.className = "btn";
     b.textContent = "Undo";
     b.addEventListener("click", () => {
-      clearTimeout(undoTimer);
-      bar.hidden = true;
+      if (!bar.contains(b)) return;
+      dismissUndo();
       void restore();
     });
     bar.replaceChildren(say, b);
@@ -3100,7 +3395,7 @@ async function main(): Promise<void> {
     undoBar = bar;
     const tick = (): void => {
       if (bar.matches(":focus-within, :hover")) undoTimer = setTimeout(tick, 1_000);
-      else bar.hidden = true;
+      else dismissUndo();
     };
     undoTimer = setTimeout(tick, UNDO_MS);
   }
@@ -3127,18 +3422,22 @@ async function main(): Promise<void> {
   }
 
   async function removeChat(target: string): Promise<void> {
-    if (!storage) return;
+    if (!storage || deletingAll) return;
+    const version = ++removalVersion;
+    dismissUndo();
     const store = storage;
-    const removed = await deleteConversation(store, target).catch(() => []);
+    const removed = await deleteConversation(store, target).catch(() => undefined);
+    if (version !== removalVersion) return;
     trace("chats:delete");
     // The chat on screen: this tab starts a new one.
     if (target === conv && !activeChat && !task && !couponRun) {
       clearThread();
-      conv = await startNewConversation(storage, tab.id, Date.now(), tab.incognito).catch(() => conv);
+      await freshConversation();
     }
     await renderChats();
+    if (version !== removalVersion) return;
     (chatsList.querySelector<HTMLElement>(".chat-open") ?? el("chats-new")).focus();
-    if (removed.length)
+    if (removed?.entries.length)
       offerUndo(el("chats-undo"), "Chat deleted.", async () => {
         trace("chats:undo");
         await restoreHistory(store, removed).catch(() => undefined);
@@ -3173,9 +3472,34 @@ async function main(): Promise<void> {
   });
 
   // ---------- Wiring ----------
+  async function workflowConsent(): Promise<void> {
+    if (!(await sessionReady())) throw new Error("The chat changed. Try again.");
+    if (!session || session.apple) throw new Error("Add a provider key in Settings to use AI workflows.");
+    const p = session.settings.provider;
+    if (!consent.has(p) && !(await allowSharing(p))) throw new Error("Sharing declined. Nothing was sent.");
+  }
+  const openWorkflows = workflowPicker({
+    storage: STANDALONE || tab.incognito || !hostOf(tab.url ?? "") ? undefined : storage,
+    site: hostOf(tab.url ?? "") ?? "",
+    url: tab.url ?? "",
+    authorize: workflowConsent,
+    generate: async (description) => {
+      await workflowConsent();
+      const { provider, model } = session!.settings;
+      return request(toWorker, "workflow.draft", { description, provider, model }, { timeoutMs: 65000 });
+    },
+    closePlus,
+    active: () => request<ActiveWorkflows>(toWorker, "task.workflows", {}, { timeoutMs: 2500 }).catch(() => []),
+    stop: async (id) => { await request(toWorker, "task.control", { task_id: id, command: "stop" }); },
+    run: (name, input) => void runTask(name, input),
+  });
   composer.addEventListener("submit", (event) => {
     event.preventDefault();
     closePlus();
+    if (!el("workflows").hidden && !plus.disabled && !pending.length && /^\/[\w -]{0,60}$/.test(question.value)) {
+      openWorkflows(question.value.slice(1).trim());
+      return;
+    }
     if (mode() === "scout" && pending.length) status.textContent = "Images go with Chat questions. Switch to Chat to ask about them.";
     else if (mode() === "scout") void runTask(question.value);
     else void ask(question.value);
@@ -3192,9 +3516,16 @@ async function main(): Promise<void> {
     void runCoupons();
   });
   // On a known shopping site the composer lists store actions and the general chips go.
+  // Offer the shortcut from tab metadata only. Reading fields still requires
+  // an explicit coupon request. The + menu remains a fallback for any site.
+  const pageCoupon = el<HTMLButtonElement>("page-coupon");
+  const path = tab.url && hostOf(tab.url) ? new URL(tab.url).pathname : "";
+  pageCoupon.hidden = !(shoppingSite(tab.url) || /^\/(?:cart|checkout|basket)(?:\/|$)/i.test(path)
+    || (domain === "console.runpod.io" && /^\/deploy(?:\/|$)/.test(path)));
+  pageCoupon.addEventListener("click", () => void runCoupons());
   const shop = suggestionsFor(tab.url);
   if (shop) {
-    const iconUrl = siteIconUrl(tab.url, tab.favIconUrl);
+    const iconUrl = tab.favIconUrl && siteIconUrl(undefined, tab.favIconUrl);
     const letterTile = (): HTMLElement => {
       const t = document.createElement("span");
       t.className = "site-icon tile";
@@ -3203,24 +3534,24 @@ async function main(): Promise<void> {
       t.dataset.letter = shop.site.name.replace(/^The /, "").charAt(0);
       return t;
     };
+    // One local fallback per site. Never fetch a guessed favicon on panel open.
+    const tile = letterTile();
+    el("page-site").querySelector("svg")?.replaceWith(tile);
+    if (iconUrl) {
+      const img = document.createElement("img");
+      img.className = "site-icon";
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("load", () => tile.replaceWith(img), { once: true });
+      img.src = iconUrl;
+    }
     for (const s of shop.items) {
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button";
-      // The letter tile shows first; the store's icon takes its place only once it has loaded
-      // with a picture. WebKit fires neither load nor error for some empty icons, so a
-      // swap-on-error would leave a blank square.
-      const icon = letterTile();
-      if (iconUrl) {
-        const img = document.createElement("img");
-        img.className = "site-icon";
-        img.alt = "";
-        img.setAttribute("aria-hidden", "true");
-        img.referrerPolicy = "no-referrer";
-        img.addEventListener("load", () => void (img.naturalWidth > 0 && icon.replaceWith(img)), { once: true });
-        img.src = iconUrl;
-      }
-      b.append(icon, s.label);
+      b.append(icon(s.icon), s.short ?? s.label);
+      b.title = s.label;
+      if (s.short) b.setAttribute("aria-label", s.label.toLowerCase().includes(s.short.toLowerCase()) ? s.label : s.short + " — " + s.label);
       b.addEventListener("click", () => void ask(s.prompt));
       li.appendChild(b);
       siteSuggestions.appendChild(li);
@@ -3229,7 +3560,7 @@ async function main(): Promise<void> {
     el("starters").hidden = true;
     updateEmpty();
   }
-  for (const chip of empty.querySelectorAll<HTMLButtonElement>("button[data-prompt]")) {
+  for (const chip of pageActions.querySelectorAll<HTMLButtonElement>("button[data-prompt]")) {
     chip.addEventListener("click", () => {
       const p = chip.dataset.prompt ?? "";
       // On a YouTube video, Summarize gives the video summary (VIDEO_SUMMARY_PROMPT); on Instagram, the post summary.
@@ -3266,12 +3597,7 @@ async function main(): Promise<void> {
     // Find coupons keeps going in the background (owner choice 2026-10-19).
     if (couponRun) sendCouponAway(conv, couponRun.ask ? "ask" : "running");
     clearThread();
-    if (storage) {
-      // The new chat's id is set at once, so a question sent before the save lands goes to the new chat, not the old one.
-      const now = Date.now();
-      conv = newConversationId(now);
-      void reopenConversation(storage, tab.id, conv, now, tab.incognito).catch(() => undefined);
-    }
+    void freshConversation();
     status.textContent = session ? "New chat." : status.textContent;
     trace("conversation:new");
     if (!matchMedia("(pointer: coarse)").matches) question.focus();
@@ -3363,6 +3689,71 @@ async function main(): Promise<void> {
     keyInput.placeholder = has ? "Paste a new key to replace it" : p === "anthropic" ? "sk-ant-…" : "sk-…";
   }
 
+  // ---------- Scout task spending ----------
+  const limitInput = el<HTMLInputElement>("task-limit");
+  const inputPrice = el<HTMLInputElement>("task-input-price");
+  const outputPrice = el<HTMLInputElement>("task-output-price");
+  const priceHelp = el("task-price-help");
+  const rateFields = el("task-rates");
+  const spendStatus = el("task-spending-status");
+  let spendingView = 0;
+  let savedLimit = "";
+
+  async function renderSpending(): Promise<void> {
+    const view = ++spendingView;
+    const { provider, model } = settings;
+    spendStatus.textContent = priceHelp.textContent = "";
+    limitInput.disabled = true;
+    rateFields.hidden = true;
+    try {
+      if (!storage) throw new Error("no storage");
+      const { maxUsd, price } = await loadTaskSpending(storage, provider, model);
+      if (view !== spendingView) return;
+      limitInput.disabled = false;
+      savedLimit = String(maxUsd);
+      limitInput.value = savedLimit;
+      const builtIn = scoutPriceFor(model);
+      priceHelp.textContent = builtIn
+        ? "Base rates per million tokens for " + model + " · $" + builtIn.inputPerMTok + " input, $" + builtIn.outputPerMTok + " output."
+        : "Enter your provider’s prices per million tokens for " + model + " to enable Scout tasks.";
+      inputPrice.value = price ? String(price.inputPerMTok) : "";
+      outputPrice.value = price ? String(price.outputPerMTok) : "";
+      rateFields.hidden = !!builtIn;
+    } catch {
+      if (view === spendingView) spendStatus.textContent = "Could not load spending settings. Reopen Settings to retry.";
+    }
+  }
+
+  function amount(field: HTMLInputElement): number {
+    const value = field.value.trim();
+    return /^(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)$/.test(value) ? Number(value.replace(",", ".")) : NaN;
+  }
+
+  async function updateSpending(limit: boolean): Promise<void> {
+    const view = spendingView;
+    try {
+      if (!storage) throw new Error("no storage");
+      if (limit) {
+        const amountUsd = amount(limitInput);
+        await saveTaskLimit(storage, amountUsd);
+        if (view === spendingView) savedLimit = String(amountUsd);
+      } else {
+        if (rateFields.hidden) return;
+        const clear = !inputPrice.value.trim() && !outputPrice.value.trim();
+        await saveTaskPrice(storage, settings.provider, settings.model, clear ? null : {
+          inputPerMTok: amount(inputPrice), outputPerMTok: amount(outputPrice),
+        });
+      }
+      if (view === spendingView) spendStatus.textContent = limit ? "Task limit saved." : "Model prices updated.";
+    } catch (error) {
+      if (view !== spendingView) return;
+      if (limit) limitInput.value = savedLimit;
+      spendStatus.textContent = error instanceof RangeError ? error.message + " Previous values still apply." : "Could not save spending settings.";
+    }
+  }
+  limitInput.addEventListener("change", () => void updateSpending(true));
+  for (const field of [inputPrice, outputPrice]) field.addEventListener("change", () => void updateSpending(false));
+
   // ---------- Model and effort dropdowns ----------
   const OTHER = "__other";
   let models: ModelInfo[] = [];
@@ -3423,7 +3814,9 @@ async function main(): Promise<void> {
   async function chooseModel(id: string): Promise<void> {
     const levels = modelInfo(id)?.efforts ?? [];
     const effort: EffortSetting = levels.includes(settings.effort as Effort) ? settings.effort : "default";
-    await persist({ ...settings, model: id, effort });
+    const saved = persist({ ...settings, model: id, effort });
+    void renderSpending();
+    await saved;
     renderEffort();
   }
 
@@ -3431,12 +3824,14 @@ async function main(): Promise<void> {
     for (const i of providerInputs) i.checked = i.value === settings.provider;
     syncSegmented(providerInputs);
     retentionSel.value = settings.retention;
+    void renderSpending();
     renderConsent();
     // Not awaited: Settings opens at once; the list fills in when it arrives.
     void refreshModels();
     await refreshKeyStatus();
-    const entries = storage ? await loadHistory(storage, settings.retention, Date.now()).catch(() => []) : [];
-    historyCount.textContent = entries.length + " saved " + (entries.length === 1 ? "exchange" : "exchanges") + ".";
+    const saved = storage ? await loadPanelHistory(storage, settings.retention, Date.now(), privateTab).catch(() => null) : null;
+    const count = saved?.entries.length ?? 0;
+    historyCount.textContent = storage && !saved ? "Could not load chat history." : count + " saved " + (count === 1 ? "exchange" : "exchanges") + ".";
     sites.replaceChildren();
     const origins = await listOrigins();
     if (!origins.length) {
@@ -3465,6 +3860,7 @@ async function main(): Promise<void> {
   // ---------- Page access (Part 2, spec 10a; src/panel/access-view.ts) ----------
   const { renderAccess, renderShared } = accessView({
     storage,
+    privateTab,
     currentHost: hostOf(tab.url ?? ""),
     retention: () => settings.retention,
     conv: () => conv,
@@ -3607,6 +4003,9 @@ async function main(): Promise<void> {
       keyError.textContent = "";
       keyInput.removeAttribute("aria-invalid");
       const effort = effortForId(p, DEFAULT_MODEL[p], DEFAULT_EFFORT[p], knownModels[p]) ?? "default";
+      // Never save rates from the previous model under the new provider.
+      spendingView++;
+      rateFields.hidden = true;
       void persist({ ...settings, provider: p, model: DEFAULT_MODEL[p], effort }).then(refreshSettings);
     });
   }
@@ -3711,22 +4110,32 @@ async function main(): Promise<void> {
   // tab then starts a new conversation, so nothing saved under the old one
   // can show again.
   el("history-clear").addEventListener("click", () => {
+    if (deletingAll) return;
+    const version = ++removalVersion;
+    dismissUndo();
     savedMsg.textContent = "";
     trace("history:clear");
-    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), CLEAR_TIMEOUT_MS));
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("timeout"));
+      }, CLEAR_TIMEOUT_MS);
+    });
     const store = storage;
-    const before = store ? historySnapshot(store).catch(() => ({ entries: [], ratings: undefined })) : undefined;
-    void (store && before ? Promise.race([before.then(() => clearHistory(store)), timeout]) : Promise.reject(new Error("no storage")))
+    void (store ? Promise.race([clearHistory(store, controller.signal), timeout]) : Promise.reject(new Error("no storage")))
+      .finally(() => clearTimeout(timer))
       .then(
-        async () => {
+        async (kept) => {
+          if (version !== removalVersion) return;
           trace("history:cleared");
           savedMsg.textContent = "Chat history cleared.";
-          const kept = await before;
-          if (store && kept?.entries.length)
+          if (store && kept.entries.length)
             offerUndo(el("history-undo"), "", async () => {
               trace("history:undo");
-              await restoreHistory(store, kept.entries, kept.ratings).then(
-                () => (savedMsg.textContent = "Chat history restored."),
+              await restoreHistory(store, kept).then(
+                (count) => (savedMsg.textContent = count ? "Chat history restored." : "No chats remain to restore."),
                 () => (savedMsg.textContent = "Could not restore chat history."),
               );
               await refreshSettings().catch(() => undefined);
@@ -3737,9 +4146,10 @@ async function main(): Promise<void> {
           } catch {
             trace("history:thread-not-cleared");
           }
-          if (storage) conv = await startNewConversation(storage, tab.id, Date.now(), tab.incognito).catch(() => conv);
+          await freshConversation();
         },
         (err: unknown) => {
+          if (version !== removalVersion) return;
           trace("history:clear-failed " + (err instanceof Error ? err.message.slice(0, 60) : "unknown"));
           savedMsg.textContent = "Could not clear chat history. Try again.";
         },
@@ -3764,6 +4174,10 @@ async function main(): Promise<void> {
     deleteBtn.focus();
   });
   confirmYes.addEventListener("click", () => {
+    if (deletingAll) return;
+    deletingAll = true;
+    removalVersion++;
+    dismissUndo();
     const none: StorageArea = { get: async () => ({}), set: async () => undefined, clear: async () => undefined };
     // A job that ends after the wipe would save into the cleared storage; delete anyway if the worker does not answer.
     void request(toWorker, "jobs.stop_all", {})
@@ -3793,7 +4207,8 @@ async function main(): Promise<void> {
         await connect(false);
         status.textContent = text;
         await refreshSettings();
-      });
+      })
+      .finally(() => { deletingAll = false; });
   });
 
   // ---------- Start ----------
@@ -3801,13 +4216,13 @@ async function main(): Promise<void> {
   if (matchMedia("(pointer: coarse)").matches && window.visualViewport) {
     const typing = (): boolean => editableFocused(document.activeElement);
     fitAboveKeyboard(window, window.visualViewport, document.body, typing);
-    // Summarize / Explain and the question box stay pinned to the bottom of
+    // The action pills and the question box stay pinned to the bottom of
     // the sheet while it is dragged (src/panel/dock.ts).
-    dockComposer(document, composer, el("starters"), typing);
+    dockComposer(document, composer, typing);
     // Debug builds: log each drag (src/panel/drag-probe.ts).
     if (__SCOUT_DEBUG__) {
       probeDrag(window, {
-        starters: () => document.getElementById("starters"),
+        starters: () => pageTools,
         composer: () => document.querySelector(".composer-box"),
       }, trace);
     }
@@ -3827,21 +4242,24 @@ async function main(): Promise<void> {
     connecting = connect().finally(() => (connecting = null));
     updateEmpty();
     if (__SCOUT_DEBUG__) trace("open:shown " + Math.round(performance.now()) + " ms (from saved key hint)");
-    await Promise.all([connecting, restoreConversation()]);
-    // The key has gone since: back to the no-key screen, without the old chat.
-    if (!session) clearThread();
   } else {
     await connect();
   }
-  if (session) {
-    if (!likely) await restoreConversation();
-    await resumeActive();
-    await resumeTask();
-    await resumeCoupons();
-    await loadTabs();
-    // On touch devices focusing the field on open raises the keyboard over the
-    // small popup; let the user tap into it instead.
-    if (!matchMedia("(pointer: coarse)").matches) question.focus();
+  if (session || connecting) {
+    if (!TOUCH && document.activeElement === document.body && !chatView.hidden) question.focus({ preventScroll: true });
+    // A selection made while the first connection is settling owns its own
+    // load and resume. Never resume the startup chat into that selection.
+    const restoring = threadVersion ? undefined : trackThread(Promise.all([restoreDraft(), restoreConversation()]).then(() => undefined));
+    await Promise.all([connecting, restoring]);
+    if (!session) {
+      if (!threadVersion) clearThread();
+    } else {
+      if (!threadVersion) await resumeActive();
+      await resumeTask();
+      if (!threadVersion) await resumeCoupons();
+    }
+  } else {
+    await restoreDraft();
   }
   updateEmpty();
 }

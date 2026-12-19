@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { summarizeChats, whenText } from "../../src/chat/list";
-import { clearHistory, deleteConversation, historySnapshot, loadHistory, restoreHistory, siteOf, type HistoryEntry, type StorageArea } from "../../src/settings/settings";
+import { clearTabStates, conversationForTab, forgetTab } from "../../src/panel/state";
+import { appendHistory, clearHistory, deleteConversation, loadConversation, loadHistory, loadPanelHistory, ratingKey, restoreHistory, siteOf, summarizeShared, type HistoryEntry, type StorageArea } from "../../src/settings/settings";
 
 const titles = { label: (q: string) => (q === "SUMMARIZE" ? "Summarize page" : q), coupons: "Find coupons", agent: "Scout mode" };
 
@@ -15,6 +16,71 @@ function fakeStorage(initial: Record<string, unknown> = {}): StorageArea & { dat
 }
 
 describe("chats menu (owner request 2026-10-19)", () => {
+  it("uses one ownership snapshot for saved titles, per-chat reads, live runs and shared records", async () => {
+    const now = Date.now();
+    const s = fakeStorage({
+      privateConversations: { "1": ["first", "live"], "2": ["second"] },
+      history: ["public", "first", "second"].map((conv) => ({
+        at: now, conv, question: conv, answer: "fixture", shared: [{ title: conv, host: conv + ".test", status: "read" }],
+      })),
+    });
+    const get = s.get;
+    const reads: Array<string | string[]> = [];
+    s.get = async (keys) => { reads.push(keys); return get(keys); };
+    for (const [key, allowed] of [[undefined, "public"], ["1", "first"], ["2", "second"], ["none", ""]] as const) {
+      reads.length = 0;
+      const view = await loadPanelHistory(s, "7", now, key);
+      expect(reads).toEqual([["history", "privateConversations"]]);
+      expect(view.entries.map((e) => e.question)).toEqual(allowed ? [allowed] : []);
+      expect(summarizeShared(view.entries).map((e) => e.conv)).toEqual(allowed ? [allowed] : []);
+      expect(view.visible("live")).toBe(key === "1");
+      expect(await loadConversation(s, "7", now, "first", { privateTab: key })).toHaveLength(key === "1" ? 1 : 0);
+    }
+    expect(s.data.history).toHaveLength(3);
+  });
+
+  it("refuses to display private history on unreadable or damaged ownership data", async () => {
+    const s = fakeStorage({ history: [{ at: 5, conv: "first", question: "example", answer: "answer" }] });
+    expect((await loadPanelHistory(s, "7", 10)).entries).toHaveLength(1);
+    s.data.privateConversations = {};
+    expect((await loadPanelHistory(s, "7", 10)).entries).toHaveLength(1);
+    for (const invalid of [null, [], 2, { "5": "first" }, { "5": ["first", null] }, { "5": ["first"], "6": ["first"] }, JSON.parse('{"__proto__":["first"]}')]) {
+      s.data.privateConversations = invalid;
+      await expect(loadPanelHistory(s, "7", 10)).rejects.toThrow("ownership");
+    }
+    s.get = async () => { throw new Error("read denied"); };
+    await expect(loadPanelHistory(s, "7", 10)).rejects.toThrow("read denied");
+    expect(s.data.history).toHaveLength(1);
+  });
+
+  it("opening another private tab cannot silently discard an unreadable ownership record", async () => {
+    const s = fakeStorage({ history: [{ at: 5, conv: "private", question: "q", answer: "a" }], privateConversations: { "1": "private" } });
+    await expect(conversationForTab(s, 2, 10, true)).rejects.toThrow("ownership");
+    expect(s.data.privateConversations).toEqual({ "1": "private" });
+    await expect(loadPanelHistory(s, "7", 11)).rejects.toThrow("ownership");
+    expect((await clearHistory(s)).entries).toEqual([]);
+    expect(s.data.history).toEqual([]);
+  });
+
+  it("drops late private chat, task, coupon and branch writes even after the tab number is reused", async () => {
+    const now = Date.now();
+    const s = fakeStorage();
+    const conv = await conversationForTab(s, 5, now, true);
+    const row = { at: now, conv, question: "question", answer: "answer" };
+    await forgetTab(s, 5);
+    const other = await conversationForTab(s, 5, now + 1, true);
+    for (const kind of ["chat", "agent", "coupons"] as const) {
+      await appendHistory(s, "7", { ...row, kind }, undefined, "5");
+    }
+    await appendHistory(s, "7", [row, { ...row, conv: other }], undefined, "5");
+    await appendHistory(s, "7", { ...row, conv: "" }, undefined, "5");
+    await appendHistory(s, "7", { ...row, conv: other }, undefined, "none");
+    expect(await loadHistory(s, "7", now + 2)).toEqual([]);
+    await appendHistory(s, "7", { ...row, conv: other }, undefined, "5");
+    await appendHistory(s, "7", { ...row, conv: "regular" });
+    expect((await loadHistory(s, "7", now + 2)).map((e) => e.conv)).toEqual([other, "regular"]);
+  });
+
   it("one row per chat, newest first, titled by its first question with the site", () => {
     const e: HistoryEntry[] = [
       { at: 100, conv: "a", question: "First in a", answer: "x", kind: "chat", site: "shop.test" },
@@ -71,7 +137,7 @@ describe("chats menu (owner request 2026-10-19)", () => {
       ],
     });
     const removed = await deleteConversation(s, "a");
-    expect(removed).toHaveLength(2);
+    expect(removed.entries).toHaveLength(2);
     s.data.history = [...(s.data.history as unknown[]), { at: now, conv: "c", question: "q4", answer: "x" }];
     await restoreHistory(s, removed);
     expect((await loadHistory(s, "7", now)).map((e) => e.question)).toEqual(["q1", "q2", "q3", "q4"]);
@@ -80,12 +146,96 @@ describe("chats menu (owner request 2026-10-19)", () => {
   it("Undo after Clear chat history brings back the chats and the ratings", async () => {
     const now = Date.now();
     const s = fakeStorage({ history: [{ at: now, conv: "a", question: "q1", answer: "x" }], ratings: { k: "up" } });
-    const before = await historySnapshot(s);
-    await clearHistory(s);
+    const before = await clearHistory(s);
     expect(await loadHistory(s, "7", now)).toEqual([]);
-    await restoreHistory(s, before.entries, before.ratings);
+    await restoreHistory(s, before);
     expect((await loadHistory(s, "7", now)).map((e) => e.question)).toEqual(["q1"]);
     expect(s.data.ratings).toEqual({ k: "up" });
+  });
+
+  it("Undo restores only conversations whose private tabs still own them", async () => {
+    const now = Date.now();
+    const s = fakeStorage();
+    const gone = await conversationForTab(s, 1, now, true);
+    const open = await conversationForTab(s, 2, now, true);
+    const normal = await conversationForTab(s, 3, now);
+    await appendHistory(s, "7", [gone, open, normal].map((conv, i) => ({ at: now + i, conv, question: "q" + i, answer: "a" })));
+    s.data.ratings = { [ratingKey("q0", "a")]: "down", [ratingKey("q2", "a")]: "up" };
+    const undo = await clearHistory(s);
+    await forgetTab(s, 1);
+    // The browser can reuse the number for an unrelated private tab.
+    await conversationForTab(s, 1, now + 3, true);
+    expect(await restoreHistory(s, undo)).toBe(2);
+    expect((await loadHistory(s, "7", now + 4)).map((e) => e.conv)).toEqual([open, normal]);
+    expect(s.data.ratings).toEqual({ [ratingKey("q2", "a")]: "up" });
+  });
+
+  it("Undo of a single deleted chat cannot bring a closed private tab back", async () => {
+    const now = Date.now();
+    const s = fakeStorage();
+    const conv = await conversationForTab(s, 4, now, true);
+    await appendHistory(s, "7", { at: now, conv, question: "private", answer: "a" });
+    const undo = await deleteConversation(s, conv);
+    expect(undo.entries).toHaveLength(1);
+    await forgetTab(s, 4);
+    expect(await restoreHistory(s, undo)).toBe(0);
+    expect(await loadHistory(s, "7", now)).toEqual([]);
+  });
+
+  it("keeps the rating when a regular answer shares its key with a forgotten private one", async () => {
+    const now = Date.now();
+    const s = fakeStorage();
+    const priv = await conversationForTab(s, 5, now, true);
+    const key = ratingKey("same", "answer");
+    await appendHistory(s, "7", [priv, "regular"].map((conv) => ({ at: now, conv, question: "same", answer: "answer" })));
+    s.data.ratings = { [key]: "up" };
+    const undo = await clearHistory(s);
+    await forgetTab(s, 5);
+    expect(await restoreHistory(s, undo)).toBe(1);
+    expect(s.data.ratings).toEqual({ [key]: "up" });
+  });
+
+  it("browser restart invalidates private Undo entries without losing newer chats or ratings", async () => {
+    const now = Date.now();
+    const s = fakeStorage();
+    const conv = await conversationForTab(s, 4, now, true);
+    await appendHistory(s, "7", { at: now, conv, question: "private", answer: "a" });
+    const undo = await clearHistory(s);
+    await clearTabStates(s);
+    await appendHistory(s, "7", { at: now + 1, conv: "regular", question: "new", answer: "a" });
+    s.data.ratings = { newer: "up" };
+    expect(await restoreHistory(s, undo)).toBe(0);
+    expect((await loadHistory(s, "7", now + 2)).map((e) => e.question)).toEqual(["new"]);
+    expect(s.data.ratings).toEqual({ newer: "up" });
+  });
+
+  it("a concurrent save cannot land between the Undo snapshot and clearing history", async () => {
+    const now = Date.now();
+    const s = fakeStorage({ history: [{ at: now, conv: "a", question: "old", answer: "a" }] });
+    const get = s.get;
+    let saving: Promise<void> | undefined;
+    s.get = async (keys) => {
+      const value = await get(keys);
+      if (!saving && Array.isArray(keys) && keys.includes("ratings")) {
+        saving = appendHistory(s, "7", { at: now + 1, conv: "b", question: "new", answer: "a" });
+      }
+      return value;
+    };
+    const undo = await clearHistory(s);
+    expect(saving).toBeDefined();
+    await saving;
+    expect((await loadHistory(s, "7", now + 1)).map((e) => e.question)).toEqual(["new"]);
+    await restoreHistory(s, undo);
+    expect((await loadHistory(s, "7", now + 1)).map((e) => e.question)).toEqual(["old", "new"]);
+  });
+
+  it("still clears if an Undo snapshot cannot be read", async () => {
+    const s = fakeStorage({ history: [{ at: 1, conv: "a", question: "q", answer: "a" }], ratings: { k: "up" } });
+    s.get = async () => { throw new Error("Storage read failed"); };
+    const undo = await clearHistory(s);
+    expect(undo.entries).toEqual([]);
+    expect(s.data.history).toEqual([]);
+    expect(s.data.ratings).toEqual({});
   });
 
   it("keeps only the host of a page as the chat's site", async () => {

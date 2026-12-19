@@ -1,5 +1,8 @@
 # App Store submission kit: Scout AI Browser Assistant (iPhone, iPad, Mac)
 
+> Historical launch checklist. For current public copy and dark screenshots use
+> [the 1.5.4 listing](app-store-listing.md) and the files under `store/apple/`.
+
 Prepared 2026-10-20 so the public App Store submission is ready the day the
 D-U-N-S letter arrives and the Apple developer account is converted to an
 Organization (Rare Creatures LLC). Nothing here has been submitted. Claude

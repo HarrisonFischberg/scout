@@ -43,7 +43,13 @@ async function openPopup(page: Page, opts: { backgroundReadFails?: boolean } = {
         // Sharing with the provider already allowed (consent.spec.ts covers asking).
         storage: { local: { get: async (k: string | string[]) => (([] as string[]).concat(k).includes("aiConsent") ? { aiConsent: { anthropic: { at: 1, version: 3 }, openai: { at: 1, version: 3 } } } : {}), set: async () => undefined, clear: async () => undefined } },
         tabs: {
-          query: async (info: { active?: boolean }) => (info.active ? tabs.filter((t) => t.active) : tabs),
+          query: async (info: { active?: boolean }) => {
+            if (!info.active) {
+              const state = globalThis as unknown as { __lists?: number };
+              state.__lists = (state.__lists ?? 0) + 1;
+            }
+            return info.active ? tabs.filter((t) => t.active) : tabs;
+          },
         },
         permissions: { request: async () => true },
         scripting: {
@@ -144,4 +150,74 @@ test("a tab that cannot be read is named in the conversation, not just the statu
   await expect(page.getByRole("log").getByText("Could not read: Reviews of Widget.")).toBeVisible();
   await expect(page.locator("#status")).toContainText("Cost: ");
   expect(bodies.join("")).not.toContain("4.5 stars");
+});
+
+async function prepareComparison(page: Page) {
+  await page.locator("#plus").click();
+  await page.getByRole("button", { name: "Compare tabs" }).click();
+  const dialog = page.getByRole("dialog", { name: "Compare tabs" });
+  await expect(dialog.getByRole("button", { name: "Prepare comparison" })).toBeDisabled();
+  await dialog.getByLabel("Filter tabs").fill("reviews.test");
+  await dialog.getByRole("checkbox", { name: /Reviews of Widget/ }).check();
+  await dialog.getByRole("button", { name: "Prepare comparison" }).click();
+}
+
+test("Compare tabs keeps the draft, waits for Send and reads both sources", async ({ page }) => {
+  const { bodies } = await openPopup(page);
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Focus on value.");
+  await prepareComparison(page);
+  expect(bodies).toHaveLength(0);
+  await expect(field).toHaveValue(/^Compare these tabs.*\nFocus on value\.$/);
+  await field.press("Enter");
+  await expect(page.getByRole("log")).toContainText("rated 4.5 stars");
+  expect(bodies[0]).toContain("Widget costs $10.");
+  expect(bodies[0]).toContain("Customers rate the Widget");
+  expect(bodies[0]).toContain("Focus on value.");
+});
+
+test("Compare tabs pauses when a selected tab is unavailable", async ({ page }) => {
+  const { bodies } = await openPopup(page, { backgroundReadFails: true });
+  await prepareComparison(page);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("log")).toContainText("Comparison paused. Could not read Reviews of Widget");
+  expect(bodies).toHaveLength(0);
+  await expect(page.getByLabel("Ask about this page")).toHaveValue(/^Compare these tabs/);
+});
+
+test("a new conversation does not inherit the previous chat's tabs", async ({ page }) => {
+  const { bodies } = await openPopup(page);
+  await attachByMention(page, "Reviews of Widget");
+  await page.locator("#new-chat").click();
+  await expect(page.locator("#attached")).toBeHidden();
+  const field = page.getByLabel("Ask about this page");
+  await field.fill("Summarize this page.");
+  await field.press("Enter");
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0]).not.toContain("Customers rate the Widget");
+});
+
+test("a selected tab that navigated must be selected again", async ({ page }) => {
+  const { bodies } = await openPopup(page);
+  await prepareComparison(page);
+  await page.evaluate(async () => {
+    const api = (globalThis as unknown as { browser: { tabs: { query: (args: object) => Promise<{ url: string }[]> } } }).browser;
+    const tabs = await api.tabs.query({});
+    tabs[1]!.url = "https://reviews.test/other";
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("log")).toContainText("Comparison paused");
+  expect(bodies).toHaveLength(0);
+});
+
+test("opening Scout and ordinary typing do not enumerate unrelated tabs", async ({ page }) => {
+  await openPopup(page);
+  const lists = () => page.evaluate(() => (globalThis as unknown as { __lists?: number }).__lists ?? 0);
+  const input = page.getByLabel("Ask about this page");
+  await input.fill("How much is this?");
+  expect(await lists()).toBe(0);
+  await input.fill("@rev");
+  await expect(page.getByRole("option", { name: /Reviews of Widget/ })).toBeVisible();
+  await input.fill("@review");
+  expect(await lists()).toBe(1);
 });

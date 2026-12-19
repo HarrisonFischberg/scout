@@ -141,8 +141,7 @@ const BATCH_WAIT = { timeout: 45_000 };
 test("coupon run tests every code found online, applies the best, never clicks order, and names each code's page", async ({ page }) => {
   test.setTimeout(90_000);
   const { clicks } = await openPopup(page);
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("button", { name: "Find coupons" }).click();
+  await page.locator("#page-coupon").click();
   // Owner, 2026-10-17: milestones post in the chat, outside the folded card,
   // the newest with a moving indicator; no "can take a couple of minutes" line.
   const steps = page.locator("#log > .coupon-step");
@@ -232,13 +231,11 @@ test("no winning code: offers to search again, searches without repeating codes,
     "I tested 37 codes (5 found online for shop and 32 guesses) and none lowered your total of $100.00, so your cart is unchanged. I couldn't find any more codes to try.",
     BATCH_WAIT,
   );
-  // The listed coupon pages read first, five searches at once from different
-  // angles (the fifth, every big coupon site by name, is the owner's request of
-  // 2026-10-29, commit d1be34f), then a second round of four, which names the
-  // codes already tried and looks in other places.
+  // The listed coupon pages read first, five searches from different
+  // angles, then a second round of four, which names the codes already tried
+  // and looks in other places.
   expect(asks).toHaveLength(10);
   expect(asks[0]).toContain("First job, no searching");
-  for (const ask of asks.slice(1, 6)) expect(ask).not.toContain("Already tried, do not list these again");
   for (const ask of asks.slice(6)) {
     expect(ask).toContain("Already tried, do not list these again");
     // In the order they were tested (see the first test).

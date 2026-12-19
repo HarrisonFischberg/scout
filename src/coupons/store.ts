@@ -3,13 +3,15 @@
 // is on and the store's home page; nothing is sent anywhere, and no model is
 // involved, so this works even when the web search fails. Each code keeps
 // the words around it as evidence.
-import { normalizeCode } from "./candidates";
+import { isMasked, normalizeCode } from "./candidates";
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
 const QUOTE = "[\"“”'‘’]?";
 const TOKEN = "([A-Za-z0-9][A-Za-z0-9_-]{2,24})";
 const PATTERNS = [
+  // "Redeem CLOUD_20 for credits", "Use promo code **CLOUD**".
+  new RegExp("\\b(?:use|enter|apply|redeem)\\s+" + QUOTE + TOKEN + QUOTE + "\\s+(?:for\\s+credits?|to\\s+claim|when\\s+you|on\\s+your)", "gi"),
   // "promo code: SAVE15", "use code TACO10", "code CYBERTACK", "with code FALL20"
   new RegExp("\\bcodes?\\s*(?:is|:|=|-|–|—)?\\s*" + QUOTE + TOKEN, "gi"),
   // "enter SAVE15 at checkout", "use WELCOME10 for 10% off", "apply FALL20 to get"
@@ -27,7 +29,11 @@ const LOOSE_TOKEN = /(?<![A-Za-z0-9_-])[A-Z0-9][A-Z0-9-]{3,19}(?![A-Za-z0-9_-])/
 const LOOSE_NEAR = 60;
 const OFFER_WORDS = /\bcodes?\b|coupon|promo|discount|voucher|\d{1,2}\s?%\s*off|[$€£]\s?\d+\s*off|\bsave\b|\bextra\b.{0,12}\boff\b|\boff\s+(?:sitewide|everything|your|all)/i;
 const PRODUCT_PREFIX = /\b(?:sku|model|item|part|style|upc|mpn|ean|isbn|gtin|serial)\s*(?:#|no\.?|number)?\s*[:#.]?\s*$|#\s*$/i;
-const UNIT = /^\d+(?:AM|PM|ST|ND|RD|TH|OZ|MM|CM|IN|FT|LB|LBS|GB|TB|MB|ML|KG|HZ|MP|PC|PCS|PK|XL|XXL|XS|MAH|MPH|HP|CC|W|V)$|^[A-Z]{1,2}\d{1,2}$|^(?:USB|HDMI|MP3|MP4|COVID19|H2O|CO2|4K|8K|5G|4G|3D|2D)\w*$/;
+const UNIT = /^\d+(?:AM|PM|ST|ND|RD|TH|OZ|MM|CM|IN|FT|LB|LBS|GB|TB|MB|ML|KG|HZ|MP|PC|PCS|PK|XL|XXL|XS|MAH|MPH|HP|CC|W|V)$|^[A-Z]{1,2}\d{1,2}$|^(?:RTX[0-9]|GTX[0-9]|USB|HDMI|MP3|MP4|COVID19|H2O|CO2|4K|8K|5G|4G|3D|2D)\w*$/;
+
+function incomplete(text: string, raw: string, end: number): boolean {
+  return isMasked(raw) || /^(?:[A-Za-z0-9_*-]|[•●▪■…]|\.{3})/.test(text.slice(end, end + 3));
+}
 
 /** Code-like words near offer words, with their position and the words around them. */
 function looseHits(text: string): Array<{ at: number; code: string; context: string }> {
@@ -35,6 +41,7 @@ function looseHits(text: string): Array<{ at: number; code: string; context: str
   for (const m of text.matchAll(LOOSE_TOKEN)) {
     const raw = m[0];
     const at = m.index ?? 0;
+    if (incomplete(text, raw, at + raw.length)) continue;
     if (!/\d/.test(raw) || !/[A-Z].*[A-Z]/.test(raw) || UNIT.test(raw)) continue;
     // A dash-joined part number ("AB-12-CD") or a date-like word is not a code.
     if ((raw.match(/-/g) ?? []).length > 1) continue;
@@ -72,10 +79,13 @@ export interface StoreCode {
  * capitalised word with a digit near offer words ("15% OFF · KCMO15").
  */
 export function codesWithContext(text: string, max = MAX_STORE_CODES): StoreCode[] {
+  // Strip paired Markdown delimiters only. A trailing mask stays a mask.
+  text = text.replace(/(\*\*|`)([A-Za-z0-9][A-Za-z0-9_-]{2,24})\1/g, "$2");
   const hits: Array<{ at: number; code: string; context: string }> = [];
   for (const re of PATTERNS) {
     for (const m of text.matchAll(re)) {
       const raw = m[1] ?? "";
+      if (incomplete(text, raw, m.index + m[0].lastIndexOf(raw) + raw.length)) continue;
       // Written in capitals, or with a digit ("use code kcmo15"), so "code below" is not a code.
       if (raw !== raw.toUpperCase() && !/\d/.test(raw)) continue;
       const code = normalizeCode(raw);

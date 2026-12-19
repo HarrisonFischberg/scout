@@ -44,7 +44,7 @@ import type { CouponPage } from "./tab-page";
 import type { Snapshot } from "../snapshot/snapshot";
 
 /** Checkout summaries sit late in big pages: read more of them than the agent does. */
-export const COUPON_SNAPSHOT = { maxElements: 600, maxTextChars: 100_000 };
+export const COUPON_SNAPSHOT = { maxElements: 600, maxTextChars: 100_000, couponScope: true };
 /** A find this soon after the last "Found" line adds to it instead of posting another. */
 export const FOUND_EVERY_MS = 8000;
 
@@ -57,7 +57,7 @@ export type CouponEvent =
   | { kind: "steps-end" }
   | { kind: "attempt"; attempt: CouponAttempt; currency?: string }
   /** The question after a search whose codes saved nothing; answered with `answered`. */
-  | { kind: "ask"; prompt_id: string; tried: number; seconds?: number; best?: string }
+  | { kind: "ask"; prompt_id: string; tried: number; noTotal?: boolean; seconds?: number; best?: string }
   | { kind: "answered"; prompt_id: string }
   /** Diagnostics: a stage name, and the page the run is on. */
   | { kind: "trace"; stage: string }
@@ -216,7 +216,7 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
     }
     const found = tester;
     trace("coupons:method " + found.method);
-    say((found.method === "page" ? "Found the coupon box." : "Reached the store's cart.") + " Searching the web for " + merchant.brand + " codes…");
+    say((found.baseline === null ? "Found the coupon box. I’ll stop at the first accepted code because there’s no total to compare." : found.method === "page" ? "Found the coupon box." : "Reached the store's cart.") + " Searching the web for " + merchant.brand + " codes…");
     steps.post("Searching for coupons for " + merchant.brand + "…");
     // 2. Codes the store advertises itself (banner, announcement bar): this
     //    page and its home page, read on the device. Then the web search,
@@ -266,7 +266,7 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
             lineFirst = firstFind;
           }
           const text = lineFirst
-            ? "Found " + plural(lineCount, again ? "new coupon" : "coupon") + ". Applying them to your cart while I keep searching."
+            ? "Found " + plural(lineCount, again ? "new coupon" : "coupon") + (found.baseline === null ? ". Testing codes while I keep searching." : ". Applying them to your cart while I keep searching.")
             : "Found " + lineCount + " more, continuing to search.";
           if (line) steps.edit(line, text);
           else line = steps.post(text);
@@ -489,7 +489,7 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
         trace("coupons:attempt " + index + (a.combo ? " combo" : "") + (a.accepted === false ? " rejected" : a.saving && a.saving > 0 ? " saving" : " none") + (a.kind ? " " + a.kind : "") + " from " + sourceLabel(a));
         emit({ kind: "attempt", attempt: a, ...(currency ? { currency } : {}) });
         // A new best: say so in the chat.
-        if (a.accepted !== false && a.saving !== null && a.saving > 0 && a.total !== null && (best === null || a.saving > best)) {
+        if (found.baseline !== null && a.accepted !== false && a.saving !== null && a.saving > 0 && a.total !== null && (best === null || a.saving > best)) {
           best = a.saving;
           // The store's own discount line when the total moved by another amount (shipping added with the code).
           const line = a.combo ? null : lineDiscount(a, found.baseline);

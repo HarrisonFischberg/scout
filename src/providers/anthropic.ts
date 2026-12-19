@@ -107,6 +107,7 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
   };
 
   async function* attempt(req: ChatRequest): AsyncGenerator<StreamEvent, void, void> {
+      const force = req.requireTool && req.tools?.length && !req.webSearch && !req.webFetch;
       const tools: Array<Record<string, unknown>> = (req.tools ?? []).map((t) => ({
         name: t.name,
         description: t.description,
@@ -148,6 +149,7 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
           system: sent.system,
           messages,
           tools: tools.length ? tools : undefined,
+          tool_choice: force ? { type: "any", disable_parallel_tool_use: true } : undefined,
           output_config: req.effort ? { effort: req.effort } : undefined,
           container: paused.length ? container : undefined,
         };
@@ -172,7 +174,15 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
           if (err instanceof ProviderError) throw err;
           throw new ProviderError("anthropic", "network");
         }
-        if (!res.ok) throw errorFromStatus("anthropic", res, await errorDetail(res));
+        if (!res.ok) {
+          const detail = await errorDetail(res);
+          // Some models reject forced calls. Retry once with automatic selection
+          // only on a parameter rejection, before receiving any stream events.
+          if (round === 0 && force && res.status === 400 && !req.signal?.aborted && /tool[ _-]?choice|parallel[ _-]?tool|forced tool/i.test(detail ?? "")) {
+            return yield* createAnthropic(cfg).stream({ ...req, requireTool: false });
+          }
+          throw errorFromStatus("anthropic", res, detail);
+        }
         if (!res.body) throw new ProviderError("anthropic", "stream_error");
 
         const blocks = new Map<number, Block>();
@@ -183,7 +193,8 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
         let respOut = 0;
         let respSearches = 0;
         let stop: string | undefined;
-        for await (const raw of readSse(res.body)) {
+        let finished = false;
+        events: for await (const raw of readSse(res.body)) {
           const ev = raw as Record<string, any>;
           switch (ev.type) {
             case "message_start": {
@@ -314,6 +325,9 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
               if (typeof ev.delta?.stop_reason === "string") stop = ev.delta.stop_reason;
               if (typeof ev.delta?.container?.id === "string") container = ev.delta.container.id;
               break;
+            case "message_stop":
+              finished = true;
+              break events;
             case "error": {
               // Overloaded or a server error mid-stream: worth another try if nothing came yet (src/providers/retry.ts).
               const kind = ev.error?.type;
@@ -321,9 +335,13 @@ export function createAnthropic(cfg: ProviderConfig): ProviderClient {
             }
           }
         }
+        // A terminal event cannot complete or resume a partially received block.
+        if (blocks.size || (!finished && !stop) || stop === "max_tokens" || stop === "model_context_window_exceeded") {
+          throw new ProviderError("anthropic", "stream_error");
+        }
         outputTokens += respOut;
         webSearches += respSearches;
-        if (stop !== "pause_turn" || round >= MAX_RESUMES || req.signal?.aborted) {
+        if (req.requireTool || stop !== "pause_turn" || round >= MAX_RESUMES || req.signal?.aborted) {
           if (stop) yield { type: "stop", reason: stop };
           break;
         }

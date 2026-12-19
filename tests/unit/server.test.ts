@@ -73,6 +73,16 @@ function collect(s: ScoutServer, id: string, after = 0): Promise<NumberedEvent[]
 }
 
 describe("ScoutServer", () => {
+  it("retains the private owner for the history write only", async () => {
+    const provider = scripted([[text("example"), { type: "done" }]]);
+    const { s, saved } = server(provider);
+    s.start({ ...REQ, private_tab: "42" });
+    const events = await collect(s, "m1");
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ privateTab: "42", conv: "c1" });
+    expect(JSON.stringify([provider.seen, events])).not.toMatch(/private_tab|privateTab/);
+  });
+
   it("streams numbered events and saves the answer with what was shared", async () => {
     const { s, saved } = server(scripted([[text("It costs "), text("$10."), usage(30, 5), { type: "done" }]]));
     s.start(REQ);
@@ -378,6 +388,18 @@ describe("protocol wire format", () => {
 });
 
 describe("ConversationStore", () => {
+  it("drops completed stream state without losing a pending subscription", () => {
+    const store = new ConversationStore();
+    store.create("live");
+    store.create("finished");
+    store.stopLocally("finished");
+    store.release("live");
+    store.release("finished");
+    expect(store.open().map((m) => m.id)).toEqual(["live"]);
+    expect(store.get("finished")).toBeUndefined();
+  });
+
+
   it("moves pending to streaming to complete and ignores repeated or out-of-order events", () => {
     const st = new ConversationStore();
     st.create("m");

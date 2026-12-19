@@ -26,18 +26,20 @@ struct ContentView: View {
     var body: some View {
         #if os(iOS)
         Group {
-            if !loaded {
-                Color.trailCanvas.ignoresSafeArea()
-            } else if showsChat {
+            // An explicit chat choice is enough to start WebKit immediately.
+            // Setup can check the extension when its sheet opens.
+            if showsChat {
                 ChatScreen(onSetup: { showSetup = true })
                     .sheet(isPresented: $showSetup, onDismiss: { Task { await status.refresh() } }) { setupSheet }
-            } else {
+            } else if loaded {
                 setupFlow
+            } else {
+                Color.trailCanvas.ignoresSafeArea()
+                    .task {
+                        await refresh()
+                        loaded = true
+                    }
             }
-        }
-        .task {
-            await status.refresh()
-            loaded = true
         }
         #else
         setupFlow
@@ -113,7 +115,9 @@ struct ContentView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
         }
+        #if os(macOS)
         .task { await refresh() }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh() } }
         }

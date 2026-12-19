@@ -2,6 +2,7 @@
 // background worker. One shared module: Parts 2 and 3 add their message types
 // to REQUESTS and EVENTS below. Every message is { type, request_id, payload }.
 // All checks run on the device; nothing relies on a server to enforce them.
+import { SENSITIVE_KINDS } from "../permissions/gate";
 import { EFFORTS } from "../providers/types";
 
 /** Name of the long-lived port the panel opens to the background worker. */
@@ -133,7 +134,15 @@ export const REQUESTS = {
   /** Reads the current tab (when allowed) and the attached tabs as cleaned Markdown (src/context). */
   "context.read": {
     senders: ["panel"],
-    payload: { object: { current_tab: "number", attached: { array: "number" }, include_current: "boolean" }, optional: ["current_tab"] },
+    payload: {
+      object: {
+        current_tab: "number",
+        attached: { array: "number" },
+        selected: { array: { object: { id: "number", url: "string" } } },
+        include_current: "boolean",
+      },
+      optional: ["current_tab", "selected"],
+    },
   },
   /** Starts an answer on the Scout server (src/server/engine.ts). Events follow on the port. */
   "chat.start": {
@@ -142,6 +151,8 @@ export const REQUESTS = {
       object: {
         message_id: "string",
         conv: "string",
+        /** Local history ownership only. Never sent to a model. */
+        private_tab: "string",
         provider: { enum: ["anthropic", "openai"] },
         model: "string",
         effort: { enum: EFFORTS },
@@ -180,7 +191,7 @@ export const REQUESTS = {
         /** Images pasted into the ask box, already scaled and re-encoded (src/chat/images.ts). */
         images: { array: { object: { mediaType: { enum: ["image/jpeg", "image/png"] }, data: "string", width: "number", height: "number" } } },
       },
-      optional: ["effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
+      optional: ["private_tab", "effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
     },
   },
   "chat.stop": { senders: ["panel"], payload: { object: { message_id: "string" } } },
@@ -232,12 +243,15 @@ export const REQUESTS = {
       object: {
         tab_id: "number",
         goal: "string",
+        previousGoals: { array: "string" },
+        incognito: "boolean",
         /** Conversation the outcome is saved to. */
         conv: "string",
         /** "chat": requested by the Scout server mid-answer (run_task); "panel": the user's Scout mode. */
         source: { enum: ["panel", "chat"] },
+        workflow: { object: { id: "string", revision: "string", start: "number", values: { array: "string" }, checkpointAt: "number" }, optional: ["checkpointAt"] },
       },
-      optional: ["conv", "source"],
+      optional: ["incognito", "conv", "source", "workflow", "previousGoals"],
     },
   },
   /** Stop. From the panel, or from the overlay's pill in the task's own tab. */
@@ -245,6 +259,12 @@ export const REQUESTS = {
   /** The user's answer to a sensitive-action confirmation. */
   "task.decide": { senders: ["panel"], payload: { object: { task_id: "string", prompt_id: "string", decision: { enum: ["once", "always", "deny"] } } } },
   /** The task on a tab, if any, with its log so far (a reopened panel catches up). */
+  "workflow.draft": {
+    senders: ["panel"],
+    payload: { object: { description: "string", provider: { enum: ["anthropic", "openai"] }, model: "string" } },
+  },
+  "task.workflows": { senders: ["panel"], payload: { object: {} } },
+  "task.pauseAfterStep": { senders: ["panel"], payload: { object: { task_id: "string" } } },
   "task.status": { senders: ["panel"], payload: { object: { tab_id: "number" } } },
   // ---------- Find coupons (src/server/coupon-host.ts): runs in the worker, so it outlives the panel ----------
   /** Starts a coupon run on a tab. Events follow on the port after task.watch. */
@@ -255,6 +275,7 @@ export const REQUESTS = {
         tab_id: "number",
         /** The window background tabs open in (the browser fallback). */
         window_id: "number",
+        incognito: "boolean",
         provider: { enum: ["anthropic", "openai"] },
         model: "string",
         effort: { enum: EFFORTS },
@@ -265,7 +286,7 @@ export const REQUESTS = {
         /** Host of the store, saved to title the chat in the chats menu. */
         site: "string",
       },
-      optional: ["window_id", "effort", "conv", "phone", "site"],
+      optional: ["window_id", "incognito", "effort", "conv", "phone", "site"],
     },
   },
   "coupons.stop": { senders: ["panel"], payload: { object: { tab_id: "number" } } },
@@ -342,6 +363,7 @@ export const WORKER_EVENTS = {
       currency: "string",
       prompt_id: "string",
       tried: "number",
+      noTotal: "boolean",
       /** A checkpoint ask (src/coupons/finder.ts): seconds so far, and the best code so far. */
       seconds: "number",
       best: "string",
@@ -360,7 +382,7 @@ export const WORKER_EVENTS = {
       web_searches: "number",
     },
     optional: [
-      "text", "step", "attempt", "currency", "prompt_id", "tried", "seconds", "best", "stage", "at_ms", "url", "status", "message", "outcome", "summary", "tone", "status_text",
+      "text", "step", "attempt", "currency", "prompt_id", "tried", "noTotal", "seconds", "best", "stage", "at_ms", "url", "status", "message", "outcome", "summary", "tone", "status_text",
       "input_tokens", "output_tokens", "web_searches",
     ],
   },
@@ -370,11 +392,13 @@ export const WORKER_EVENTS = {
       tab_id: "number",
       seq: "number",
       kind: { enum: ["started", "state", "log", "confirm", "done"] },
+      scheduled: "boolean",
       goal: "string",
       state: { enum: ["running", "waiting"] },
       text: "string",
       status: "string",
       prompt_id: "string",
+      confirmationKind: { enum: SENSITIVE_KINDS },
       what: "string",
       site: "string",
       reason: "string",
@@ -386,8 +410,9 @@ export const WORKER_EVENTS = {
       output_tokens: "number",
       cache_read_tokens: "number",
       cache_write_tokens: "number",
+      estimatedUsd: "number",
     },
-    optional: ["goal", "state", "text", "status", "prompt_id", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"],
+    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "confirmationKind", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens", "estimatedUsd", "cache_read_tokens", "cache_write_tokens"],
   },
 } as const satisfies Record<string, Schema>;
 

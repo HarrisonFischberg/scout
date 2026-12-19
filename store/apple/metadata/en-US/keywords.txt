@@ -1,1 +1,1 @@
-summarize,extension,chat,agent,promo code,questions,forms,reader,shopping,tabs,deals,discount,helper
+agent,extension,summarize,chat,forms,coupons,shopping,compare,tabs,workflows,reader,search,discount

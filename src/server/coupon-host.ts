@@ -16,6 +16,7 @@ import type { BatchState } from "../coupons/finder";
 import { formatMoney } from "../coupons/money";
 import { ProviderError } from "../providers/errors";
 import type { Effort, ProviderClient } from "../providers/types";
+import { PRIVATE_CONVS_KEY, privateOwner } from "../settings/private-conversations";
 
 /** No answer to "search again?" within this time counts as Stop here. */
 export const ASK_TIMEOUT_MS = 120_000;
@@ -29,7 +30,7 @@ export interface CouponHostDeps {
   allowBrowser(pages: BrowserTarget[], trace: (stage: string) => void): Promise<boolean>;
   storage?: { get(key: string): Promise<Record<string, unknown>>; set(items: Record<string, unknown>): Promise<void> };
   overlay(tabId: number, req: OverlayRequest): Promise<unknown>;
-  save(entry: { at: number; conv: string; question: string; answer: string; site?: string }): Promise<void>;
+  save(entry: { at: number; conv: string; privateTab?: string; question: string; answer: string; site?: string }): Promise<void>;
   now(): number;
   /**
    * Where each running run's progress is kept, so a worker that Safari
@@ -69,6 +70,7 @@ export const COUPON_PROGRESS_KEY = "couponProgress";
 /** What a run had done so far: no page text, no page address. */
 export interface CouponProgress {
   tab_id: number;
+  incognito?: boolean;
   conv: string;
   site?: string;
   started_at: number;
@@ -89,6 +91,7 @@ export interface LostCouponRun {
 }
 
 interface RunRecord extends CouponRunView {
+  closed?: boolean;
   control: AgentControl;
   seq: number;
   pending?: { prompt_id: string; resolve: (more: boolean) => void };
@@ -99,17 +102,31 @@ interface RunRecord extends CouponRunView {
 
 let counter = 0;
 
+interface StartCoupons {
+  tab_id: number;
+  window_id?: number;
+  incognito?: boolean;
+  provider: Provider;
+  model: string;
+  effort?: Effort;
+  conv?: string;
+  phone?: boolean;
+  site?: string;
+}
+
 export class CouponHost {
+  private readonly starting = new Map<number, AgentControl>();
   private readonly runs = new Map<number, RunRecord>();
   private readonly watchers = new Map<number, Set<Pick<PortLike, "postMessage">>>();
   private readonly lost = new Map<number, LostCouponRun>();
+  private closedDuringRecovery: Set<number> | undefined = new Set();
   /** Progress writes, one at a time, after the runs a restarted worker lost are saved. */
   private writes: Promise<void>;
   /** Settles once runs lost by an earlier worker are saved as chats. The worker waits on it before status and list. */
   readonly ready: Promise<void>;
 
   constructor(private readonly deps: CouponHostDeps) {
-    this.ready = this.recover();
+    this.ready = this.recover().finally(() => { this.closedDuringRecovery = undefined; });
     this.writes = this.ready;
   }
 
@@ -127,10 +144,20 @@ export class CouponHost {
     if (!runs.length) return;
     await store.set({ [COUPON_PROGRESS_KEY]: {} }).catch(() => undefined);
     for (const p of runs) {
+      // Only the original, still-open private tab may recover a private run.
+      if (p.incognito) {
+        const snapshot = await this.deps.storage?.get(PRIVATE_CONVS_KEY).catch(() => undefined);
+        try {
+          if (this.closedDuringRecovery?.has(p.tab_id) || !privateOwner(snapshot?.[PRIVATE_CONVS_KEY], String(p.tab_id)).has(p.conv)) continue;
+        } catch {
+          continue; // An unreadable private list must not stop other runs recovering.
+        }
+      }
       const at = Math.max(this.deps.now(), p.started_at);
       const answer = lostSummary(p);
-      await this.deps.save({ at, conv: p.conv, question: COUPON_QUESTION, answer, ...(p.site ? { site: p.site } : {}) }).catch(() => undefined);
-      this.lost.set(p.tab_id, { conv: p.conv, at, answer });
+      const owner = p.incognito ? { privateTab: String(p.tab_id) } : {};
+      await this.deps.save({ at, conv: p.conv, ...owner, question: COUPON_QUESTION, answer, ...(p.site ? { site: p.site } : {}) }).catch(() => undefined);
+      if (!this.closedDuringRecovery?.has(p.tab_id)) this.lost.set(p.tab_id, { conv: p.conv, at, answer });
     }
   }
 
@@ -140,7 +167,12 @@ export class CouponHost {
     if (!store) return Promise.resolve();
     this.writes = this.writes.then(async () => {
       const all: Record<string, CouponProgress> = {};
-      for (const r of this.runs.values()) if (!r.done) all[String(r.tab_id)] = r.progress;
+      for (const r of this.runs.values()) {
+        // Older browsers fall back to local storage. Never leave a private
+        // search there after the browser exits.
+        if (r.done || r.closed || (r.progress.incognito && store === this.deps.storage)) continue;
+        all[String(r.tab_id)] = r.progress;
+      }
       await store.set({ [COUPON_PROGRESS_KEY]: all }).catch(() => undefined);
     });
     return this.writes;
@@ -164,6 +196,7 @@ export class CouponHost {
   /** The run on a tab, running or recently finished, with every event so far. */
   status(tabId: number): { run?: CouponRunView; lost?: LostCouponRun } {
     const r = this.runs.get(tabId);
+    if (r?.closed) return {};
     if (!r) {
       const lost = this.lost.get(tabId);
       return lost ? { lost } : {};
@@ -172,10 +205,11 @@ export class CouponHost {
   }
 
   /** Every run kept (running or recently finished), without events: the chats menu. */
-  list(): { runs: Array<Omit<CouponRunView, "events">> } {
+  list(): { runs: Array<Omit<CouponRunView, "events"> & { incognito?: boolean }> } {
     return {
-      runs: [...this.runs.values()].map((r) => ({
+      runs: [...this.runs.values()].filter((r) => !r.closed).map((r) => ({
         tab_id: r.tab_id,
+        ...(r.progress.incognito ? { incognito: true } : {}),
         started_at: r.started_at,
         conv: r.conv,
         ...(r.site ? { site: r.site } : {}),
@@ -187,10 +221,11 @@ export class CouponHost {
 
   running(tabId: number): boolean {
     const r = this.runs.get(tabId);
-    return !!r && !r.done;
+    return this.starting.has(tabId) || (!!r && !r.done);
   }
 
   private emit(r: RunRecord, e: CouponEvent): void {
+    if (r.closed) return;
     const wire: CouponWire = { ...flat(e), kind: e.kind, seq: ++r.seq, ...(e.kind === "trace" ? { at_ms: this.deps.now() - r.started_at } : {}) };
     // A reopened panel replays diagnostics stages too, with their time in the
     // run, so a report sent after closing the panel still shows where each code
@@ -212,13 +247,28 @@ export class CouponHost {
   }
 
   /** Starts a run on a tab. The panel has already checked consent and the key. */
-  async start(p: { tab_id: number; window_id?: number; provider: Provider; model: string; effort?: Effort; conv?: string; phone?: boolean; site?: string }): Promise<{ started_at: number }> {
-    await this.ready;
+  async start(p: StartCoupons): Promise<{ started_at: number }> {
     if (this.running(p.tab_id)) throw new BridgeError("blocked-by-user", "Scout is already finding coupons on this tab.");
+    // A tab may close while the worker is waking up, before a run exists.
+    const control = new AgentControl();
+    this.starting.set(p.tab_id, control);
+    try {
+      return await this.begin(p, control);
+    } finally {
+      if (this.starting.get(p.tab_id) === control) this.starting.delete(p.tab_id);
+    }
+  }
+
+  private async begin(p: StartCoupons, control: AgentControl): Promise<{ started_at: number }> {
+    const check = (): void => {
+      if (control.isStopped) throw new BridgeError("blocked-by-user", "The search was stopped before it started.");
+    };
+    await this.ready;
+    check();
     // Blocked sites are never read or acted on, the same rule as Scout mode (src/permissions/gate.ts).
     const blocked = await this.deps.blocked?.(p.tab_id);
+    check();
     if (blocked) throw new BridgeError("blocked-by-user", blocked);
-    const control = new AgentControl();
     const startedAt = this.deps.now();
     const site = p.site ? { site: p.site } : {};
     const r: RunRecord = {
@@ -230,26 +280,30 @@ export class CouponHost {
       done: false,
       control,
       seq: 0,
-      progress: { tab_id: p.tab_id, conv: p.conv ?? "", ...site, started_at: startedAt, tried: 0 },
+      progress: { tab_id: p.tab_id, conv: p.conv ?? "", ...(p.incognito ? { incognito: true } : {}), ...site, started_at: startedAt, tried: 0 },
     };
-    this.runs.set(p.tab_id, r);
-    this.lost.delete(p.tab_id);
-    const trace = (stage: string): void => this.emit(r, { kind: "trace", stage });
+    const trace = (stage: string): void => {
+      if (!control.isStopped) this.emit(r, { kind: "trace", stage });
+    };
     let client: ProviderClient;
     let page: CouponPage;
     try {
       client = await this.deps.provider(p.provider, p.model);
+      check();
       page = await this.deps.page(p.tab_id, { aboveSheet: p.phone === true, trace });
+      check();
     } catch (err) {
+      check();
       // Diagnostics say why (owner report 2026-10-26: "Could not reach this page" with no stages).
       trace("coupons:start-failed " + failReason(err));
-      this.runs.delete(p.tab_id);
-      void this.saveProgress();
       if (err instanceof BridgeError) throw err;
       // No permission, no key: say so, not "could not reach" (owner report 2026-10-27).
       if (err instanceof ProviderError) throw new BridgeError("unhandled", err.userMessage);
       throw new BridgeError("unhandled", "Could not reach this page. Reload it and try again.");
     }
+    this.starting.delete(p.tab_id);
+    this.runs.set(p.tab_id, r);
+    this.lost.delete(p.tab_id);
     const overlay = (req: OverlayRequest): void => {
       void this.deps.overlay(p.tab_id, req).catch(() => trace("coupons:overlay-failed"));
     };
@@ -263,7 +317,8 @@ export class CouponHost {
       control,
       tabs: this.deps.tabs(p.window_id),
       allowBrowser: (pages) => this.deps.allowBrowser(pages, trace),
-      ...(this.deps.storage ? { storage: this.deps.storage } : {}),
+      // Keep per-store code statistics separate from private browsing.
+      ...(this.deps.storage && !p.incognito ? { storage: this.deps.storage } : {}),
       // Checked again once checkout opens: it can be on another site.
       ...(this.deps.blocked ? { blocked: () => this.deps.blocked!(p.tab_id) } : {}),
       askMore: (state, signal) => {
@@ -288,7 +343,8 @@ export class CouponHost {
       .then(async (summary) => {
         r.done = true;
         overlay({ type: "overlay:hide" });
-        await this.deps.save({ at: this.deps.now(), conv: p.conv ?? "", question: COUPON_QUESTION, answer: summary, ...(p.site ? { site: p.site } : {}) }).catch(() => undefined);
+        const owner = p.incognito ? { privateTab: String(p.tab_id) } : {};
+        if (!r.closed) await this.deps.save({ at: this.deps.now(), conv: p.conv ?? "", ...owner, question: COUPON_QUESTION, answer: summary, ...(p.site ? { site: p.site } : {}) }).catch(() => undefined);
         await this.saveProgress();
       })
       .finally(() => {
@@ -318,7 +374,7 @@ export class CouponHost {
       const no = (): void => done(false);
       r.pending = { prompt_id, resolve: done };
       this.emit(r, { kind: "trace", stage: "coupons:ask-more tried=" + tried });
-      this.emit(r, { kind: "ask", prompt_id, tried, ...(check ? { seconds: check.seconds, ...(check.best ? { best: check.best } : {}) } : {}) });
+      this.emit(r, { kind: "ask", prompt_id, tried, ...(state.noTotal ? { noTotal: true } : {}), ...(check ? { seconds: check.seconds, ...(check.best ? { best: check.best } : {}) } : {}) });
       if (signal.aborted) return done(false);
       signal.addEventListener("abort", no, { once: true });
       timeout = this.timer(no, this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS);
@@ -339,6 +395,12 @@ export class CouponHost {
    */
   stop(tabId: number, sender?: { kind: "panel" | "content"; raw: MessageSender }): { ok: boolean } {
     if (sender?.kind === "content" && sender.raw.tab?.id !== tabId) throw new BridgeError("schema-error", "not this tab's run");
+    const starting = this.starting.get(tabId);
+    if (starting) {
+      starting.stop();
+      this.starting.delete(tabId);
+      return { ok: true };
+    }
     const r = this.runs.get(tabId);
     if (!r || r.done) return { ok: false };
     this.emit(r, { kind: "trace", stage: "ui:stop-click coupons" });
@@ -349,15 +411,27 @@ export class CouponHost {
 
   /** Delete all data: ends every run and waits until each has saved, so nothing is written after the wipe. */
   async stopAll(): Promise<void> {
+    for (const control of this.starting.values()) control.stop();
+    this.starting.clear();
     const runs = [...this.runs.values()];
     for (const r of runs) if (!r.done) this.stop(r.tab_id);
     // A run marked done may still be saving its summary, so every one is waited on.
-    await Promise.all(runs.map((r) => r.finished));
+    await Promise.all([this.ready, ...runs.map((r) => r.finished)]);
+    await this.writes;
   }
 
   /** A closed tab ends its run. */
   stopForTab(tabId: number): void {
-    this.runs.get(tabId)?.control.stop();
+    this.starting.get(tabId)?.stop();
+    this.starting.delete(tabId);
+    this.closedDuringRecovery?.add(tabId);
+    const r = this.runs.get(tabId);
+    if (r?.progress.incognito) {
+      r.closed = true;
+      void this.saveProgress();
+    }
+    this.lost.delete(tabId);
+    r?.control.stop();
   }
 }
 
@@ -388,11 +462,13 @@ export function parseProgress(raw: unknown): CouponProgress[] {
   for (const v of Object.values(raw as Record<string, unknown>)) {
     const r = v as Partial<CouponProgress> | null;
     if (!r || typeof r.tab_id !== "number" || typeof r.conv !== "string" || typeof r.started_at !== "number" || typeof r.tried !== "number") continue;
+    if (r.incognito !== undefined && typeof r.incognito !== "boolean") continue;
     const b = r.best;
     const best = b && typeof b.code === "string" && typeof b.saving === "number" ? { code: b.code.slice(0, 64), saving: b.saving, ...(typeof b.currency === "string" ? { currency: b.currency.slice(0, 8) } : {}) } : undefined;
     out.push({
       tab_id: r.tab_id,
       conv: r.conv,
+      ...(r.incognito ? { incognito: true } : {}),
       ...(typeof r.site === "string" ? { site: r.site } : {}),
       started_at: r.started_at,
       tried: Math.max(0, Math.floor(r.tried)),

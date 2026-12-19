@@ -32,7 +32,7 @@ export interface Merchant {
 
 // Subdomains that host a cart or checkout rather than name the store.
 const UTILITY_LABELS = new Set([
-  "www", "checkout", "shop", "store", "secure", "pay", "payments", "cart", "order", "orders", "m", "mobile", "app",
+  "www", "checkout", "shop", "store", "secure", "pay", "payments", "cart", "order", "orders", "m", "mobile", "app", "console", "billing", "dashboard",
   "us", "en", "eu", "uk", "ca", "au", "de", "fr", "es", "it", "nl", "intl", "global", "buy", "my", "account",
 ]);
 // Second-level public suffixes where the registrable domain has three labels.

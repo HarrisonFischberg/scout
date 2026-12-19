@@ -538,3 +538,77 @@ describe("what the model is shown", () => {
     expect(parseLocate("no json", s)).toBeNull();
   });
 });
+
+describe("account funding without a checkout total", () => {
+  const controls = [
+    el("e1", "textbox", "Custom amount", { value: "100" }),
+    el("e2", "textbox", "Coupon Code"),
+    el("e3", "button", "Apply"),
+    el("e4", "button", "Go to Checkout"),
+  ];
+  function funding(answer: string) {
+    const applied: string[] = [];
+    let value = "";
+    let message = "";
+    const page: CouponPage = {
+      async snapshot() {
+        return { ...snap(controls, "You must have at least $0.37 to deploy.\n$150 $200 $250 $500 Other\n" + message),
+          url: "https://console.runpod.io/deploy", title: "RunPod", couponDialog: true };
+      },
+      async act(a) {
+        if (a.type === "type") {
+          if (a.ref !== "e2") throw Error("Wrong input");
+          value = a.text;
+          message = "";
+        } else if (a.type === "click") {
+          applied.push(a.ref + ":" + value);
+          message = value === "BAD10" ? "Invalid coupon code" : answer;
+        }
+        return { ok: true, action: a.type, message: "" };
+      },
+    };
+    return { page, applied };
+  }
+
+  it("tries the first late arrival, skips a rejection and leaves the accepted code alone", async () => {
+    const { page, applied } = funding("Coupon successfully applied!");
+    let time = 0;
+    async function* incoming() {
+      time += 144_000;
+      yield codes("BAD10", "CLOUD20", "NEXT10");
+    }
+    const out = await runCouponSearch({ page, codes: [], incoming: incoming(), now: () => time, checkpoint: async () => false });
+    expect(applied).toEqual(["e3:BAD10", "e3:CLOUD20"]);
+    expect(out.baseline).toBeNull();
+    expect(out.attempts.map((a) => a.accepted)).toEqual([false, true]);
+    expect(couponSummary(out)).toContain("accepted **CLOUD20**");
+    expect(couponSummary(out)).not.toContain("$");
+  });
+
+  it("stops on ambiguous feedback without claiming success", async () => {
+    const { page, applied } = funding("Account added successfully");
+    const out = await runCouponSearch({ page, codes: codes("FIRST10", "NEXT20") });
+    expect(applied).toEqual(["e3:FIRST10"]);
+    expect(out.attempts[0]?.accepted).toBeNull();
+    expect(couponSummary(out)).toContain("couldn't confirm");
+  });
+
+  it("rejects unsafe model hints and funding actions", () => {
+    expect(findForm(snap(controls.slice(0, 1).concat(controls.slice(2))), { input: "Custom amount" })).toBeNull();
+    expect(findForm(snap([controls[1]!, el("e3", "button", "Add funds")]))?.apply).toBeUndefined();
+  });
+});
+
+it("scopes coupon snapshots to a visible dialog before applying the element limit", async () => {
+  const { buildSnapshot } = await import("../../src/snapshot/snapshot");
+  const text = (value: string) => ({ tag: "#text", text: value, attrs: {}, children: [] });
+  const input = { tag: "input", attrs: { "aria-label": "Enter here", placeholder: "Coupon Code" }, children: [] };
+  const button = { tag: "button", attrs: {}, children: [text("Apply")] };
+  const dialog = { tag: "div", attrs: { role: "dialog" }, children: [input, button] };
+  const root = { tag: "body", attrs: {}, children: [text("Total $800"), input, button, dialog, { ...dialog, hidden: true }] };
+  const view = buildSnapshot(root, { couponScope: true, url: "https://console.runpod.io/deploy", title: "RunPod", maxElements: 2 });
+  expect(view.couponDialog).toBe(true);
+  expect(view.text).not.toContain("$800");
+  expect(findForm(view)?.apply?.ref).toBe("e2");
+  expect(view.truncated).toBe(false);
+});

@@ -7,14 +7,14 @@ import type { SnapElement, Snapshot } from "../snapshot/snapshot";
 
 const INPUT_NAME =
   /coupon|promo|discount|voucher|gift\s*card|reduction|code|gutschein|rabatt|c[oó]digo|cup[oó]n|codice|sconto|korting|kupon|rabat|r[eé]duction/i;
-const STRONG_INPUT = /coupon|promo|discount|voucher|reduction|gutschein|rabatt|cup[oó]n|sconto|korting|kupon|rabat/i;
+export const STRONG_INPUT = /coupon|promo|discount|voucher|offer[-_ ]?code|redeem[-_ ]?code|reduction|gutschein|rabatt|cup[oó]n|sconto|korting|kupon|rabat/i;
 // Fields named "code" that are not coupon boxes: never type a coupon there.
 const NOT_COUPON_INPUT =
-  /zip|postal|post\s*code|postcode|area\s*code|country\s*code|phone|verif|security|one[-\s]?time|sms|access\s*code|tracking|search|e-?mail|referral\s+e-?mail/i;
+  /authenticat|login|sign[- ]?in|backup|recovery|passcode|otp|custom amount|zip|postal|post\s*code|postcode|area\s*code|country\s*code|phone|verif|security|one[-\s]?time|sms|access\s*code|tracking|search|e-?mail|referral\s+e-?mail/i;
 const TEXT_TYPES = new Set(["text", "search", ""]);
 const APPLY_NAME =
   /^(apply|redeem|add|use|anwenden|einl[oö]sen|appliquer|aplicar|applica|toepassen|zastosuj|utiliser|usar|valider)\b|apply\s+(code|coupon|discount|promo)/i;
-const NOT_APPLY = /\bto\s+(cart|bag|basket|wish\s*list|order)\b|remove|delete|cancel|clear/i;
+const NOT_APPLY = /checkout|check out|deploy|add (?:funds|money|credit|payment|address)|subscribe|purchase|pay\b|\bto\s+(cart|bag|basket|wish\s*list|order)\b|remove|delete|cancel|clear/i;
 
 // Controls that show a hidden coupon box: "Have a promo code?", "Add discount",
 // "Apply a coupon", "Coupon code", a "Gift card or discount code" toggle.
@@ -78,14 +78,17 @@ export function findForm(snap: Snapshot, hints?: FormHints): CouponForm | null {
   const els = snap.elements;
   const inputs = els.filter((e) => isTextInput(e) && INPUT_NAME.test(e.name) && !NOT_COUPON_INPUT.test(e.name));
   let input: SnapElement | undefined = inputs.find((e) => STRONG_INPUT.test(e.name)) ?? inputs[0];
-  if (!input && hints?.input) input = els.find((e) => isTextInput(e) && e.name === hints.input);
+  if (!input && hints?.input) input = els.find((e) => isTextInput(e) && !NOT_COUPON_INPUT.test(e.name) && e.name === hints.input);
   if (!input) return null;
   const at = els.indexOf(input);
   const usable = (e: SnapElement): boolean => isButton(e) && !NOT_APPLY.test(e.name) && !isOrderLike(e, snap);
-  const named = els.filter((e) => usable(e) && APPLY_NAME.test(e.name.trim()));
+  const named = els.filter((e) => APPLY_NAME.test(e.name.trim()) && usable(e));
   // The box's own button follows it and may stay disabled until a code is
   // typed (Shopify checkout); otherwise the nearest enabled one before it.
-  let apply: SnapElement | undefined = named.find((e) => els.indexOf(e) > at) ?? named.filter((e) => !e.disabled).pop();
+  const nearby = named.filter((e) => Math.abs(els.indexOf(e) - at) <= 4);
+  const explicit = nearby.filter((e) => /apply|redeem|coupon|promo|discount|voucher/i.test(e.name));
+  const choices = explicit.length ? explicit : nearby;
+  let apply = choices.find((e) => els.indexOf(e) > at) ?? choices.filter((e) => !e.disabled).pop();
   if (!apply && hints?.apply) apply = els.find((e) => usable(e) && e.name === hints.apply);
   // An unnamed or icon button right after the box ("→").
   if (!apply) apply = els.slice(at + 1, at + 3).find((e) => usable(e) && e.name.trim().length <= 3);

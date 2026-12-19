@@ -56,22 +56,31 @@ final class SetupStatus {
 
     private(set) var progress = SetupProgress()
     private let store: KeychainStore
+    @ObservationIgnored private var revision = 0
 
     init(store: KeychainStore = KeychainStore()) {
         self.store = store
     }
 
     func refresh() async {
+        revision += 1
+        let requested = revision
         #if os(macOS)
         let on: Bool? = await withCheckedContinuation { done in
             SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: Self.extensionBundleIdentifier) { state, _ in
                 done.resume(returning: state?.isEnabled)
             }
         }
+        guard revision == requested, !Task.isCancelled else { return }
         progress = SetupProgress(extensionOn: on, hasKey: nil, appleReady: Self.appleModelReady)
         #else
-        let hasKey = Self.providerAccounts.contains { (try? store.get(account: $0)) != nil }
-        let seen = (try? store.get(account: KeychainStore.extensionSeenAccount)) != nil
+        // Keychain queries can block while the phone is unlocking.
+        let (hasKey, seen) = await Task.detached(priority: .userInitiated) { [store, accounts = Self.providerAccounts] in
+            let hasKey = accounts.contains { (try? store.contains(account: $0)) == true }
+            let seen = (try? store.contains(account: KeychainStore.extensionSeenAccount)) == true
+            return (hasKey, seen)
+        }.value
+        guard revision == requested, !Task.isCancelled else { return }
         progress = SetupProgress(extensionOn: seen, hasKey: hasKey, appleReady: Self.appleModelReady)
         #endif
     }
