@@ -1,3 +1,1 @@
-Scout looks for passages that match your question, even when the answer is near the end of a long page. It also skips duplicate results to reduce how much text goes to your AI provider.
-
-Find Coupons checks store offer pages in the background and picks up more codes from long lists without opening extra tabs.
+Scout reads large tables and long lists more efficiently, skipping rows and items beyond its page summary limits.
