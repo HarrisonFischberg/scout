@@ -29,3 +29,11 @@ apple/Extension/Resources/overlay.js
 fastlane/report.xml
 fastlane/test_output/
 apple/App/Chat/
+
+# Local QA runs and visual comparisons. Keep capture tools and prototype source.
+/ralph/evidence/
+/impeccable-review/before/
+/impeccable-review/after/
+/impeccable-review/option-*/*.png
+/impeccable-review/tools/axe-*.jsonl
+/store/**/raw/
