@@ -9,7 +9,7 @@ import { CHAT_MAX_TOKENS } from "../chat/session";
 import type { Source } from "../chat/sources";
 import { AppleModelError, appleCouldNotAnswer, appleRepeats, needsFreshFacts, stripSourceMarkers } from "../providers/apple";
 import { ProviderError } from "../providers/errors";
-import type { ChatMessage, Effort, ProviderClient, Usage } from "../providers/types";
+import { addUsage, type ChatMessage, type Effort, type ProviderClient, type Usage } from "../providers/types";
 
 /** Web searches per answer, as in the panel (CHAT_WEB_SEARCHES). */
 export const APP_WEB_SEARCHES = 5;
@@ -119,11 +119,7 @@ export async function ask(input: AskInput): Promise<AskResult> {
             input.onText(text);
           }
         }
-      } else if (ev.type === "usage") {
-        usage.inputTokens += ev.usage.inputTokens;
-        usage.outputTokens += ev.usage.outputTokens;
-        if (ev.usage.webSearches) usage.webSearches = (usage.webSearches ?? 0) + ev.usage.webSearches;
-      }
+      } else if (ev.type === "usage") addUsage(usage, ev.usage);
     }
   } catch (err) {
     if (signal?.aborted) return { text, sources, model: claude.model, usage, stopped: true };

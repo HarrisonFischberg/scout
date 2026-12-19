@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Synthetic stand-in for replaying owner report 2026-11-02 (a hat store's product page that printed
+     a code Find coupons never read). Invented markup and store; same shape: the offer sits in a rotating
+     announcement slide that is hidden right now, and a second one inside a shadow root (a sign-up popup
+     built as a web component). HTML cannot hold a shadow root, so the test moves the children of
+     <div data-shadow-content> under a "#shadow" node of <promo-popup> (what the content script's tree
+     builder, domCodeTree, produces for a real open shadow root), or drops them for a reader that
+     cannot enter shadow roots. -->
+<html>
+<head><title>Trail Cap - Moss | Hat Shed</title></head>
+<body>
+<div class="announcement-bar">
+  <div class="slide">FREE SHIPPING OVER $99</div>
+  <div class="slide" style="display:none">KC WEEK: 15% OFF SITEWIDE WITH KCMO15</div>
+</div>
+<header><a href="/">Hat Shed</a><a href="/cart.php">Cart</a></header>
+<main>
+  <h1>Trail Cap - Moss</h1>
+  <p>Now: $48.00</p>
+  <button type="button">Add to Cart</button>
+</main>
+<promo-popup>
+  <div data-shadow-content>
+    <div class="popup"><p>Join the list: 10% off your first order</p><p>Code: KCSHADOW10</p></div>
+  </div>
+</promo-popup>
+</body>
+</html>

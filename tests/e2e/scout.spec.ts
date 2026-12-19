@@ -455,7 +455,7 @@ test("workflow review mode saves a checkpoint, resumes via slash and can be dele
   await d.getByRole("button", { name: "Delete" }).click();
   await d.getByRole("button", { name: "Confirm delete" }).click();
   await expect(d.getByRole("button", { name: /Shop check/ })).toHaveCount(0);
-  expect((await fake(page)).store.scoutWorkflows).toEqual([]);
+  await expect.poll(async () => (await fake(page)).store.scoutWorkflows).toEqual([]);
 });
 
 test("workflow denial prevents later steps and offers explicit recovery", async ({ page }) => {

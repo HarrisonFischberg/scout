@@ -7,7 +7,7 @@ const req: ChatRequest = { model: "claude-sonnet-5-5", maxTokens: 8000, messages
 
 describe("Scout per-task spend", () => {
   it("shrinks output before a request, reserving tools, system, message and images", () => {
-    const budget = new TaskSpending(req.model, 0.03);
+    const budget = new TaskSpending(req.model, 0.035);
     const basic = budget.preflight(req);
     expect(basic).toBeGreaterThan(512);
     expect(basic).toBeLessThan(8000);
@@ -23,8 +23,14 @@ describe("Scout per-task spend", () => {
     const fallback = budget.charge({ ...full, maxTokens: cap });
     expect(fallback.inputTokens).toBeGreaterThan(8192 + 1024 + 400 + 600);
     expect(fallback.outputTokens).toBe(cap);
-    expect(budget.spentUsd).toBeLessThanOrEqual(0.03);
+    expect(budget.spentUsd).toBeLessThanOrEqual(0.035);
     expect(budget.preflight(req)).toBe(0);
+  });
+  it("keeps cache reads and writes in the task ledger", () => {
+    const budget = new TaskSpending(req.model);
+    const usage = { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 600, cacheWriteTokens: 300 };
+    expect(budget.charge(req, usage)).toEqual(usage);
+    expect(budget.spentUsd).toBeCloseTo((600 * 0.1 + 300 * 2.5 + 100 * 2 + 100 * 10) / 1e6, 9);
   });
   it("uses provider counters, carrying the balance over hundreds of requests", () => {
     const budget = new TaskSpending(req.model, 1);

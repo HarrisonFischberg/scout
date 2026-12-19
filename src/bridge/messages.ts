@@ -337,13 +337,15 @@ export const WORKER_EVENTS = {
       input_tokens: "number",
       output_tokens: "number",
       web_searches: "number",
+      cache_read_tokens: "number",
+      cache_write_tokens: "number",
       step: "string",
       detail: "string",
       count: "number",
     },
     optional: [
       "delta", "url", "title", "request_id", "name", "input", "status", "text", "message", "code", "stopped",
-      "input_tokens", "output_tokens", "web_searches", "step", "detail", "count",
+      "input_tokens", "output_tokens", "web_searches", "cache_read_tokens", "cache_write_tokens", "step", "detail", "count",
     ],
   },
   /** The worker no longer knows this answer (it restarted): nothing more will come. */
@@ -406,9 +408,11 @@ export const WORKER_EVENTS = {
       summary: "string",
       input_tokens: "number",
       output_tokens: "number",
+      cache_read_tokens: "number",
+      cache_write_tokens: "number",
       estimatedUsd: "number",
     },
-    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "confirmationKind", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens", "estimatedUsd"],
+    optional: ["scheduled", "goal", "state", "text", "status", "prompt_id", "confirmationKind", "what", "site", "reason", "preapproved", "always", "summary", "input_tokens", "output_tokens", "estimatedUsd", "cache_read_tokens", "cache_write_tokens"],
   },
 } as const satisfies Record<string, Schema>;
 

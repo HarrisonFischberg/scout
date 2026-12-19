@@ -35,7 +35,7 @@ export interface DiagRun {
   events: DiagEvent[];
   errors: string[];
   outcome?: { status: string; message: string };
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
 }
 
 interface Stored {
@@ -82,7 +82,7 @@ export interface RunHandle {
   stage(name: string): void;
   error(userVisibleText: string): void;
   page(url: string | undefined): void;
-  finish(status: string, message: string, usage?: { inputTokens: number; outputTokens: number }): void;
+  finish(status: string, message: string, usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number }): void;
 }
 
 const NOOP: RunHandle = { stage() {}, error() {}, page() {}, finish() {} };
@@ -180,7 +180,7 @@ export class Diagnostics {
       },
       finish: (status, message, usage) => {
         run.outcome = { status: scrub(status), message: scrub(message) };
-        if (usage) run.usage = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
+        if (usage) run.usage = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, ...(usage.cacheReadTokens ? { cacheReadTokens: usage.cacheReadTokens } : {}) };
         void this.persist();
       },
     };
@@ -467,7 +467,7 @@ export function buildReport(runs: readonly DiagRun[], env: ReportEnv, buttonFail
     `- Outcome: ${last.outcome ? `${last.outcome.status} — "${last.outcome.message}"` : "did not finish (popup closed or still running)"}`,
   );
   if (last.errors.length) lines.push(`- Errors shown: ${last.errors.map((e) => `"${e}"`).join("; ")}`);
-  if (last.usage) lines.push(`- Tokens: ${last.usage.inputTokens} in, ${last.usage.outputTokens} out`);
+  if (last.usage) lines.push(`- Tokens: ${last.usage.inputTokens} in${last.usage.cacheReadTokens ? ` (${last.usage.cacheReadTokens} from cache)` : ""}, ${last.usage.outputTokens} out`);
   // Kept so reports read the same as before; the question is never recorded now.
   lines.push("- Question: not recorded", "", "### Timeline");
   timeline(lines, last.events);

@@ -88,7 +88,10 @@ for (const scheme of ["light", "dark"] as const) {
 
 // Safari on macOS moves focus to links and buttons with Option+Tab by default
 // (plain Tab reaches text fields only), and Playwright WebKit mirrors that.
-test("every visible control in the popup is reachable by Option+Tab and shows a focus ring", async ({ page }) => {
+test("every visible control in the popup is reachable by Option+Tab and shows a focus ring", async ({ page, browserName }) => {
+  // Engine difference: WebKit (Safari) reaches buttons and links with Option+Tab;
+  // Chromium reaches them with plain Tab and ignores Alt+Tab. Same check on each.
+  const optionTab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   await openPopup(page);
   const expected = await page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"))
@@ -98,7 +101,7 @@ test("every visible control in the popup is reachable by Option+Tab and shows a 
   expect(expected.length).toBeGreaterThan(0);
   const seen: string[] = [];
   for (let i = 0; i < expected.length + 2; i++) {
-    await page.keyboard.press("Alt+Tab");
+    await page.keyboard.press(optionTab);
     const info = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return null;

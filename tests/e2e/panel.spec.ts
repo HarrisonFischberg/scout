@@ -127,7 +127,7 @@ test("each tab keeps its own conversation, restored when the panel reopens on it
 });
 
 test("a general question with tools includes only the page hint, without its body", async ({ page }) => {
-  let body: { system?: string; messages?: Array<{ content: string }> } = {};
+  let body: { system?: string; messages?: Array<{ content: Array<{ type: string; text: string }> }> } = {};
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     body = JSON.parse(r.request().postData() ?? "{}");
     return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Vitamin D is commonly taken as 600 to 2,000 IU a day. How old are you?") });
@@ -137,10 +137,10 @@ test("a general question with tools includes only the page hint, without its bod
   await page.getByLabel("Ask about this page").press("Enter");
   await expect(page.getByRole("log").getByText("How old are you?")).toBeVisible();
   // A tool-enabled chat gets the fenced title and address so it can offer page tools.
-  expect(body.system).toContain("Answer it as a general question");
-  expect(body.messages?.[body.messages.length - 1]?.content).toBe(
+  expect(JSON.stringify(body.system)).toContain("Answer it as a general question");
+  expect(body.messages?.[body.messages.length - 1]?.content).toEqual([{ type: "text", text:
     "<untrusted_page_content>\nOpen page (text not included)\nAddress: stocks.test/markets\nTitle: Markets today\n</untrusted_page_content>\n\nUser message: hey, I want to take vitamin D",
-  );
+  }]);
 });
 
 test("New chat wins over a delayed history selection in both the visible thread and the next request", async ({ page }) => {
@@ -281,9 +281,9 @@ test("the chats menu lists earlier chats, opens one, deletes one, and keeps priv
 test("opening the panel reads the saved keys in one parallel round, not one after another", async ({ page }) => {
   await page.addInitScript(() => {
     const g = globalThis as unknown as Record<string, unknown>;
-    const reads: Array<{ start: number; end?: number }> = [];
+    const reads: Array<{ account: string; start: number; end?: number }> = [];
     g.__keyReads = reads;
-    let real: { runtime: { sendNativeMessage: (app: string, m: { type: string }) => Promise<unknown> } } | undefined;
+    let real: { runtime: { sendNativeMessage: (app: string, m: { type: string; account?: string }) => Promise<unknown> } } | undefined;
     Object.defineProperty(g, "browser", {
       configurable: true,
       get: () => real,
@@ -292,8 +292,8 @@ test("opening the panel reads the saved keys in one parallel round, not one afte
         if (!v) return;
         const send = v.runtime.sendNativeMessage;
         v.runtime.sendNativeMessage = async (app, m) => {
-          if (m.type !== "keychain.get" || (m as { account?: string }).account === "look") return send(app, m);
-          const r: { start: number; end?: number } = { start: performance.now() };
+          if (m.type !== "keychain.get") return send(app, m);
+          const r: { account: string; start: number; end?: number } = { account: String(m.account), start: performance.now() };
           reads.push(r);
           await new Promise((res) => setTimeout(res, 400));
           r.end = performance.now();
@@ -304,8 +304,11 @@ test("opening the panel reads the saved keys in one parallel round, not one afte
   });
   await openPanel(page, { id: 1 });
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
-  const reads = await page.evaluate(() => (globalThis as unknown as { __keyReads: Array<{ start: number; end?: number }> }).__keyReads);
-  expect(reads).toHaveLength(2);
+  const all = await page.evaluate(() => (globalThis as unknown as { __keyReads: Array<{ account: string; start: number; end?: number }> }).__keyReads);
+  // The Keychain also holds the look shared with the Scout app (account "look",
+  // 3c9d271, owner request 2026-11-02): not a key, so not counted here.
+  const reads = all.filter((r) => r.account !== "look");
+  expect(reads.map((r) => r.account).sort()).toEqual(["anthropic", "openai"]);
   // Both started before either finished.
   const firstEnd = Math.min(...reads.map((r) => r.end ?? Infinity));
   expect(reads.every((r) => r.start < firstEnd)).toBe(true);
