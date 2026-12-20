@@ -92,6 +92,25 @@ private tab are deleted when the tab closes. Settings > Permissions lists every
 permission with its default; all of them are enforced on the device.
 Shortcut on Mac: Control-Shift-S opens and closes it.
 
+## Checking answers in Scout 1.6
+
+- **Show on page** appears in a citation card when Scout finds a distinctive
+  phrase from the answer exactly once in the shared page. Select it to scroll
+  to that text and highlight it for 12 seconds. A match locates the wording.
+  Check the surrounding passage for meaning. When a page changes, a phrase
+  repeats or the browser cannot highlight it, use the source link. Scout
+  keeps the page text for matching in memory only. Reopened history retains
+  the source links.
+- **Visit tabs and compare** appears when a comparison can read the current
+  page but Safari cannot read selected tabs in the background. Scout switches
+  to the unread tabs, returns to the original tab and starts the comparison.
+  Leave the selected tabs open and unchanged. If the panel closes, reopen
+  Scout on the original tab. A partial comparison is never sent.
+- If a single web page fails to load, choose **Retry**, **Grant access** for
+  that site, or **Answer generally** to continue the chat without adding the
+  page or enabling browser tools for the answer. Earlier chat turns still
+  provide context. Blocked sites cannot be granted access from this prompt.
+
 ## Build from source
 
 To build Scout locally, install the dependencies first.

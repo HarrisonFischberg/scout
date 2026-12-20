@@ -1,1 +1,5 @@
-Scout reads large tables and long lists more efficiently, skipping rows and items beyond its page summary limits.
+Tap a citation and choose Show on page to highlight the matching words on the original page.
+
+If Safari can’t read a tab in the background, Scout can visit the selected tabs and return to finish your comparison.
+
+When a page won’t load, retry, grant site access or ask for a general answer without sharing the page.

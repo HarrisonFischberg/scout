@@ -158,6 +158,7 @@ export const REQUESTS = {
         effort: { enum: EFFORTS },
         question: "string",
         history: { array: { object: { role: { enum: ["user", "assistant"] }, content: "string" } } },
+        comparison: { array: { object: { id: "number", url: "string", visit: "boolean" } } },
         /** Cleaned pages from context.read: the current tab first, then attached tabs. */
         pages: {
           array: {
@@ -191,7 +192,7 @@ export const REQUESTS = {
         /** Images pasted into the ask box, already scaled and re-encoded (src/chat/images.ts). */
         images: { array: { object: { mediaType: { enum: ["image/jpeg", "image/png"] }, data: "string", width: "number", height: "number" } } },
       },
-      optional: ["private_tab", "effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
+      optional: ["comparison", "private_tab", "effort", "shared", "display_question", "answer_prefix", "prefix_sources", "site", "scope", "open_page", "fallback", "replaces", "images"],
     },
   },
   "chat.stop": { senders: ["panel"], payload: { object: { message_id: "string" } } },

@@ -210,6 +210,12 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
     // A fast flick can be coalesced down to press and release on WebKit.
     const moved = dragging || isDrag(e.clientX - pointer.x, e.clientY - pointer.y);
     pointer = null;
+    // WebKit sometimes omits click after a scroll. Handle a real, stationary
+    // touch release directly and consume its compatibility click if it arrives.
+    if (!moved && !cancelled && e.isTrusted && e.pointerType === "touch") {
+      suppressClick = true;
+      openPanel();
+    }
     if (moved) {
       dragging = false;
       cancelAnimationFrame(dragFrame);
@@ -257,7 +263,10 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
       return;
     }
     // Only a real tap or key press opens Scout; page scripts cannot.
-    if (!e.isTrusted || opening) return;
+    if (e.isTrusted) openPanel();
+  });
+  function openPanel(): void {
+    if (opening) return;
     opening = true;
     void request<{ opened?: boolean; reason?: string }>((m) => browser.runtime.sendMessage(m), "panel.open", {})
       .then(
@@ -270,7 +279,7 @@ function mount(initial: PageButton, save: (side: Side, y: number) => void, hidde
         // Debug builds: Safari's reason, so a screenshot of the tab says why.
         if (!opened) toast(CANT_OPEN + (__SCOUT_DEBUG__ && reason ? " (" + reason.slice(0, 120) + ")" : ""));
       });
-  });
+  }
 
   // ---------- Attach ----------
   // Top layer when the browser has popovers, so page overlays do not cover the
