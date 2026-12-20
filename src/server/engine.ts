@@ -31,6 +31,8 @@ export interface SharedRef {
 }
 
 export interface StartRequest {
+  /** Worker-only live references for a comparison that closes its popup. */
+  comparison?: import("../context/foreground").ComparisonTab[];
   message_id: string;
   conv: string;
   private_tab?: string;
@@ -186,10 +188,11 @@ export class ScoutServer {
   }
 
   /** Answers still running in a conversation, so a reopened panel can resume them. */
-  active(conv: string): Array<{ message_id: string; question: string; last_seq: number }> {
+  active(conv: string) {
     return [...this.runs.values()]
       .filter((r) => r.req.conv === conv && !r.finished)
-      .map((r) => ({ message_id: r.req.message_id, question: r.req.display_question ?? r.req.question, last_seq: r.log.length }));
+      .map((r) => ({ message_id: r.req.message_id, question: r.req.display_question ?? r.req.question, last_seq: r.log.length,
+        ...(r.req.comparison ? { comparison: r.req.comparison, pages: r.req.pages, shared: r.req.shared } : {}) }));
   }
 
   private emit(run: Run, event: ServerEvent): void {

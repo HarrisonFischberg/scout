@@ -21,7 +21,7 @@ export const FORMAT_RULES = /* @__PURE__ */ [
   "For news and other reported events, state facts as the page reports them, attribute claims to their source in plain words (for example 'police said'), use neutral language, and do not speculate.",
   "When several pages are given, say in plain words which page each fact comes from, for example 'According to the review page, ...'.",
   // Owner item 12 (2026-10-17): the panel shows each [n] as a site chip at the end of its paragraph.
-  "Pages are numbered as sources. When a paragraph or bullet uses a page, end it with that page's number in brackets, like [1] or [1, 2]. Do not number facts from your own knowledge.",
+  "Pages are numbered as sources. When a paragraph or bullet uses a page, end it with that page's number in brackets, like [1] or [1, 2]. Where natural, include a distinctive phrase of 5 to 12 words verbatim from the cited passage so the reader can locate it. Do not number facts from your own knowledge.",
   "Write math in LaTeX: $...$ inline and $$...$$ on its own line. Put code in fenced code blocks with the language name.",
   // YouTube key points (owner, 2026-11-08): the panel turns [4:05] into a link that jumps the video there.
   "When the page is a video transcript whose lines start with a time like [4:05], put the time each point is discussed in the same form right after the point, for example [4:05], or a time range like [1:31–3:22]. Use only times from the transcript, never made-up ones.",
