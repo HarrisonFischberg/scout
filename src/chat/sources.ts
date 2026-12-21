@@ -97,6 +97,64 @@ export function siteIcon(doc: Document, url: string): HTMLElement {
   return icon;
 }
 
+function sourceLink(doc: Document, url: string): HTMLElement {
+  const href = linkHref(url);
+  const a = doc.createElement(href ? "a" : "span");
+  if (href) {
+    a.setAttribute("href", href);
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+  }
+  return a;
+}
+
+/** Populate the answer's source list and create its disclosure button. */
+export function sourceToggle(
+  list: HTMLOListElement | HTMLUListElement,
+  sources: readonly Source[],
+  label: (url: string) => string,
+): HTMLButtonElement {
+  const document = list.ownerDocument;
+  const listId = "sources-" + Math.random().toString(36).slice(2, 10);
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "sources-toggle";
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-controls", listId);
+  const stack = document.createElement("span");
+  stack.className = "site-stack";
+  const seen = new Set<string>();
+  for (const s of sources) {
+    const name = siteName(s.url);
+    if (seen.has(name) || seen.size >= 3) continue;
+    seen.add(name);
+    stack.appendChild(siteIcon(document, s.url));
+  }
+  toggle.append(stack, sources.length === 1 ? "1 source" : sources.length + " sources");
+  list.id = listId;
+  list.className = "source-list";
+  list.setAttribute("aria-label", "Sources");
+  list.hidden = true;
+  for (const s of sources) {
+    const li = document.createElement("li");
+    const a = sourceLink(document, s.url);
+    const site = document.createElement("span");
+    site.className = "source-site";
+    site.textContent = label(s.url);
+    const title = document.createElement("span");
+    title.className = "source-title";
+    title.textContent = s.title || s.url;
+    a.append(siteIcon(document, s.url), site, title);
+    li.appendChild(a);
+    list.appendChild(li);
+  }
+  toggle.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+    toggle.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  return toggle;
+}
+
 /** The hover card's content: site, title (a link), snippet, and what kind of source it is. */
 export function fillSourceCard(doc: Document, card: HTMLElement, src: Source): void {
   card.replaceChildren();
@@ -105,14 +163,8 @@ export function fillSourceCard(doc: Document, card: HTMLElement, src: Source): v
   const name = doc.createElement("span");
   name.textContent = displayHost(src.url) || siteName(src.url);
   head.append(siteIcon(doc, src.url), name);
-  const href = linkHref(src.url);
-  const title = doc.createElement(href ? "a" : "span");
+  const title = sourceLink(doc, src.url);
   title.className = "cite-title";
-  if (href) {
-    title.setAttribute("href", href);
-    title.setAttribute("target", "_blank");
-    title.setAttribute("rel", "noopener noreferrer");
-  }
   title.textContent = src.title || src.url;
   card.append(head, title);
   if (src.snippet) {

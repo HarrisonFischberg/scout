@@ -9,7 +9,7 @@ skip_docs
 
 ROOT = File.expand_path("..", __dir__)
 STORE = File.join(ROOT, "store/apple")
-APP_VERSION = ENV.fetch("SCOUT_APP_VERSION", "1.6.0") # release.sh --version
+APP_VERSION = ENV.fetch("SCOUT_APP_VERSION", "1.6.1") # release.sh --version
 
 def asc_key
   app_store_connect_api_key(
@@ -94,7 +94,7 @@ end
       archive(script_platform, upload: options[:live].to_s == "true")
     end
 
-    desc "Archive version APP_VERSION (default 1.6.0), upload it, push listing and screenshots, submit for review (live: false archives and checks the listing only)"
+    desc "Archive version APP_VERSION (default 1.6.1), upload it, push listing and screenshots, submit for review (live: false archives and checks the listing only)"
     lane :release do |options|
       live = options[:live].to_s == "true"
       build = Time.now.utc.strftime("%Y%m%d.%H%M")

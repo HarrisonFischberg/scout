@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Loads the built popup (run `npm run build` first) with a stubbed `browser`
 // namespace holding two fixture tabs. The provider is mocked at the network
@@ -12,10 +12,6 @@ const PAGES: Record<number, { url: string; title: string; text: string }> = {
   1: { url: TABS[0]!.url, title: TABS[0]!.title, text: "Widget costs $10. Free shipping." },
   2: { url: TABS[1]!.url, title: TABS[1]!.title, text: "Customers rate the Widget 4.5 stars." },
 };
-
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 
 const ANSWER = sse([
   { type: "message_start", message: { usage: { input_tokens: 60, output_tokens: 1 } } },
@@ -72,8 +68,6 @@ async function openPopup(page: Page, opts: { backgroundReadFails?: boolean } = {
     },
     { tabs: TABS, pages: PAGES, backgroundReadFails: opts.backgroundReadFails === true },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", async (r) => {
     bodies.push(r.request().postData() ?? "");
     await r.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });

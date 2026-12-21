@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_WEB_SEARCHES, NO_MODEL, ask } from "../../src/app/ask";
 import { CHATS_KEY, HISTORY_TURNS, MAX_CHATS, chatTitle, deleteChat, historyFor, loadChats, saveChats, upsertChat, type AppChat, type TextStorage } from "../../src/app/chats";
-import { APP_INTRO, WEB_RULES } from "../../src/chat/prompt";
+import { APP_INTRO, CHAT_MAX_TOKENS, WEB_RULES } from "../../src/chat/prompt";
 import { ProviderError } from "../../src/providers/errors";
 import type { ChatRequest, ProviderClient, StreamEvent } from "../../src/providers/types";
 
@@ -44,11 +44,12 @@ describe("ask (Scout app chat)", () => {
       onText: (t) => texts.push(t),
     });
     expect(r).toMatchObject({ text: "Hello there", model: "claude-haiku-5-5", sources: [], usage: { inputTokens: 10, outputTokens: 5 } });
-    expect(texts[texts.length - 1]).toBe("Hello there");
+    expect(texts).toEqual(["Hello", "Hello there"]);
     const req = seen[0]!;
     expect(req.webSearch).toBe(true);
     expect(req.webSearchMaxUses).toBe(APP_WEB_SEARCHES);
     expect(req.effort).toBe("high");
+    expect(req.maxTokens).toBe(CHAT_MAX_TOKENS);
     expect(req.system).toContain(APP_INTRO);
     expect(req.system).toContain(WEB_RULES);
     expect(req.system).not.toContain("untrusted_page_content");
@@ -57,6 +58,12 @@ describe("ask (Scout app chat)", () => {
       { role: "assistant", content: "Hi!" },
       { role: "user", content: "What is 2+2?" },
     ]);
+  });
+
+  it("omits effort when no level was chosen", async () => {
+    const seen: ChatRequest[] = [];
+    await ask({ claude: { client: fakeClient([], seen), model: "m" }, history: [], question: "q", onText: () => {} });
+    expect(seen[0]).not.toHaveProperty("effort");
   });
 
   it("numbers web sources and marks cited text, as the panel does", async () => {
@@ -89,19 +96,21 @@ describe("ask (Scout app chat)", () => {
       question: "q",
       onText: () => undefined,
     });
-    expect(r.error).toMatch(/API key was rejected/);
+    expect(r.error).toBe("The API key was rejected. Check the key in Scout settings.");
   });
 
-  it("keeps a partial answer and says it stopped early on a dropped connection", async () => {
-    const r = await ask({
-      claude: { client: fakeClient([{ type: "text", delta: "Half" }], [], new ProviderError("anthropic", "network")), model: "claude-haiku-5-5" },
-      history: [],
-      question: "q",
-      onText: () => undefined,
-    });
-    expect(r.text).toBe("Half");
-    expect(r.error).toMatch(/stopped early/);
-  });
+  it.each([new ProviderError("anthropic", "network"), new Error("secret detail")])(
+    "keeps a partial answer and hides the failure details (%s)", async (failure) => {
+      const r = await ask({
+        claude: { client: fakeClient([{ type: "text", delta: "Half" }], [], failure), model: "claude-haiku-5-5" },
+        history: [],
+        question: "q",
+        onText: () => undefined,
+      });
+      expect(r.text).toBe("Half");
+      expect(r.error).toBe("The answer stopped early. Try again.");
+    },
+  );
 
   it("reports Stop as stopped, not as an error", async () => {
     const ctl = new AbortController();

@@ -1,5 +1,1 @@
-Tap a citation and choose Show on page to highlight the matching words on the original page.
-
-If Safari can’t read a tab in the background, Scout can visit the selected tabs and return to finish your comparison.
-
-When a page won’t load, retry, grant site access or ask for a general answer without sharing the page.
+This maintenance update simplifies setup and keeps citation links and appearance controls consistent across Scout and Safari.

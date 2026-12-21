@@ -12,7 +12,7 @@ import { COMPARE_QUESTION, EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, u
 import { pageRecovery } from "./panel/page-recovery";
 import { trackReading } from "./chat/reading";
 import { chipSources, markdownStream, renderMarkdown } from "./chat/markdown";
-import { answerText, fillSourceCard, linkHref, savedUrl, siteIcon, siteName, type Source } from "./chat/sources";
+import { answerText, fillSourceCard, linkHref, savedUrl, sourceToggle, siteName, type Source } from "./chat/sources";
 import { ConversationStore, type StoredMessage } from "./chat/store";
 import type { TabInfo } from "./chat/tabs";
 import { formatMoney } from "./coupons/money";
@@ -63,7 +63,7 @@ import { closeWhenHidden } from "./panel/dismiss";
 import { dockComposer } from "./panel/dock";
 import { hintedProvider, KEY_HINT_KEY, parseKeyHint, sameHint, type KeyHint } from "./panel/warm";
 import { isStandalone, openStandalone } from "./panel/standalone";
-import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, LOOKS, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
+import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, buildLookPicker, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
 import { EFFORT_LABEL, effortForId, initialModels, MODEL_CACHE_KEY, loadModelList, withModel, type ModelInfo } from "./providers/models";
 import {
   appendHistory,
@@ -421,43 +421,17 @@ async function main(): Promise<void> {
   const firstApple = checkApple();
 
   // ---------- Look (Settings > Look) ----------
-  const lookInputs: HTMLInputElement[] = [];
   function showLook(id: LookId): void {
     applyLook(document, id);
     cacheLook(lookCache, id);
     for (const i of lookInputs) i.checked = i.value === id;
   }
-  for (const look of LOOKS) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "look";
-    input.value = look.id;
-    const sw = document.createElement("span");
-    sw.className = "sw";
-    sw.setAttribute("aria-hidden", "true");
-    for (const c of look.swatch) {
-      const dot = document.createElement("i");
-      dot.style.background = c;
-      sw.appendChild(dot);
-    }
-    const name = document.createElement("span");
-    name.textContent = look.name;
-    const blurb = document.createElement("span");
-    blurb.className = "blurb";
-    blurb.textContent = look.blurb;
-    label.append(input, sw, name, blurb);
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
-      const id = parseLook(input.value, HOME_LOOK);
-      showLook(id);
-      trace("look:" + id);
-      void storage?.set({ [LOOK_KEY]: id }).catch(() => undefined);
-      if (TARGET === "safari") void writeSharedLook(nativeSend, id);
-    });
-    lookInputs.push(input);
-    el("look-list").appendChild(label);
-  }
+  const lookInputs = buildLookPicker(el("look-list"), (id) => {
+    showLook(id);
+    trace("look:" + id);
+    void storage?.set({ [LOOK_KEY]: id }).catch(() => undefined);
+    if (TARGET === "safari") void writeSharedLook(nativeSend, id);
+  });
   showLook(parseLook(document.documentElement.dataset.look, HOME_LOOK));
   if (storage) {
     void prefs
@@ -777,49 +751,9 @@ async function main(): Promise<void> {
     }
 
     if (sources.length) {
-      const listId = "sources-" + Math.random().toString(36).slice(2, 10);
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "sources-toggle";
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.setAttribute("aria-controls", listId);
-      const stack = document.createElement("span");
-      stack.className = "site-stack";
-      const seen = new Set<string>();
-      for (const s of sources) {
-        const name = siteName(s.url);
-        if (seen.has(name) || seen.size >= 3) continue;
-        seen.add(name);
-        stack.appendChild(siteIcon(document, s.url));
-      }
-      toggle.append(stack, sources.length === 1 ? "1 source" : sources.length + " sources");
       const list = document.createElement("ol");
-      list.id = listId;
-      list.className = "source-list";
-      list.setAttribute("aria-label", "Sources");
-      list.hidden = true;
-      for (const s of sources) {
-        const li = document.createElement("li");
-        const href = linkHref(s.url);
-        const a = document.createElement(href ? "a" : "span");
-        if (href) {
-          a.setAttribute("href", href);
-          a.setAttribute("target", "_blank");
-          a.setAttribute("rel", "noopener noreferrer");
-        }
-        const site = document.createElement("span");
-        site.className = "source-site";
-        site.textContent = siteName(s.url);
-        const title = document.createElement("span");
-        title.className = "source-title";
-        title.textContent = s.title || s.url;
-        a.append(siteIcon(document, s.url), site, title);
-        li.appendChild(a);
-        list.appendChild(li);
-      }
+      const toggle = sourceToggle(list, sources, siteName);
       toggle.addEventListener("click", () => {
-        list.hidden = !list.hidden;
-        toggle.setAttribute("aria-expanded", String(!list.hidden));
         if (!list.hidden) list.scrollIntoView({ block: "nearest" });
       });
       row.appendChild(toggle);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sseText, withWorker } from "./worker";
 
 // Part 1: the Scout panel keeps one conversation per tab, says hello to the
 // background worker over the "scout-panel" port, is off in Private Browsing,
@@ -7,18 +7,6 @@ import { withWorker } from "./worker";
 // synthetic data, provider mocked at the network layer.
 const KEY = "sk-ant-test-synthetic-PANEL-00000";
 const STOCK_PAGE = { url: "https://stocks.test/markets", title: "Markets today", text: "S&P 500 up 1.2%. Nasdaq up 0.8%." };
-
-function sse(text: string): string {
-  const ev = [
-    { type: "message_start", message: { usage: { input_tokens: 20, output_tokens: 1 } } },
-    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
-    { type: "message_stop" },
-  ];
-  return ev.map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 
 // The tab the popup opens on and whether it is private come from
 // sessionStorage, so a test can "switch tabs" and reload (reopen the panel).
@@ -81,8 +69,6 @@ async function openPanel(page: Page, tab: { id?: number; incognito?: boolean; ho
     },
     { key: KEY, pageData: STOCK_PAGE, firstTab: tab },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   await page.route("https://api.anthropic.com/v1/models**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await withWorker(page);
@@ -102,7 +88,7 @@ async function switchTab(page: Page, tab: { id?: number; incognito?: boolean }):
 
 test("each tab keeps its own conversation, restored when the panel reopens on it", async ({ page }) => {
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answer for this tab.") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answer for this tab.") }),
   );
   await openPanel(page, { id: 1 });
   const log = page.getByRole("log");
@@ -130,7 +116,7 @@ test("a general question with tools includes only the page hint, without its bod
   let body: { system?: string; messages?: Array<{ content: string }> } = {};
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     body = JSON.parse(r.request().postData() ?? "{}");
-    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Vitamin D is commonly taken as 600 to 2,000 IU a day. How old are you?") });
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Vitamin D is commonly taken as 600 to 2,000 IU a day. How old are you?") });
   });
   await openPanel(page, { id: 5 });
   await page.getByLabel("Ask about this page").fill("hey, I want to take vitamin D");
@@ -147,7 +133,7 @@ test("New chat wins over a delayed history selection in both the visible thread 
   const requests: string[] = [];
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     requests.push(r.request().postData() ?? "");
-    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse(requests.length === 1 ? "Earlier fixture answer" : "Fresh answer") });
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText(requests.length === 1 ? "Earlier fixture answer" : "Fresh answer") });
   });
   await openPanel(page, { id: 11 });
   const ask = page.getByLabel("Ask about this page");
@@ -206,7 +192,7 @@ test("the panel works in Private Browsing like in any other tab, and marks the c
 test("the chats menu lists earlier chats, opens one, deletes one, and keeps private chats to their tab", async ({ page }) => {
   let n = 0;
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answer " + ++n + ".") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answer " + ++n + ".") }),
   );
   await openPanel(page, { id: 1 });
   const log = page.getByRole("log");
@@ -374,7 +360,7 @@ test("on a slow cold start the question box shows before the Keychain answers", 
 
   // A question sent before the Keychain answers goes out once it does.
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answered after the key arrived.") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answered after the key arrived.") }),
   );
   await page.reload();
   await page.getByLabel("Ask about this page").fill("What moved the market today?");
@@ -414,7 +400,7 @@ test("a key hint that is out of date falls back to the no-key screen", async ({ 
 // iPhone. The thread must be gone after Back and after the panel reopens.
 test("Clear chat history empties the thread, now and after the panel reopens", async ({ page }) => {
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answer to clear.") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answer to clear.") }),
   );
   await openPanel(page, { id: 7 });
   const log = page.getByRole("log");
@@ -446,7 +432,7 @@ test("Clear chat history empties the thread, now and after the panel reopens", a
 // Interaction pass 2026-11-11 (owner convention: Undo, not "Are you sure?").
 test("Clear chat history offers Undo, which brings the saved chats back", async ({ page }) => {
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answer to keep.") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answer to keep.") }),
   );
   await openPanel(page, { id: 9 });
   await page.getByLabel("Ask about this page").fill("What moved the market today?");
@@ -481,7 +467,7 @@ for (const failure of ["rejects", "never answers"] as const) {
 // reopens on the same tab, stays out of other tabs, and goes once sent.
 test("unsent text is kept per tab and restored when the panel reopens", async ({ page }) => {
   await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Answer for this tab.") }),
+    r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Answer for this tab.") }),
   );
   await openPanel(page, { id: 1 });
   const box = page.getByLabel("Ask about this page");
@@ -507,7 +493,7 @@ test("Apple's model turned off stays off after the panel reopens", async ({ page
   let asked = 0;
   await page.route("https://api.anthropic.com/v1/messages", (r) => {
     asked++;
-    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("Claude: markets are up.") });
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Claude: markets are up.") });
   });
   await page.addInitScript(() => sessionStorage.setItem("__apple", "1"));
   await openPanel(page, { id: 1 });

@@ -92,8 +92,6 @@ async function openPopup(page: Page, opts: { data?: Record<string, unknown>; pol
     },
     { tabs: TABS, pages: PAGES, data: opts.data ?? {}, mock: MOCK_URL, policy: opts.policy ?? null, failures: opts.failures ?? 0, deny: !!opts.deny },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   // Model list lookups go to the real API host: answer without a network call.
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));

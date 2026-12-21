@@ -37,11 +37,6 @@ final class SetupProgressTests: XCTestCase {
         XCTAssertNil(p.current)
     }
 
-    func testTimeLeftShrinksWithEachStep() {
-        XCTAssertEqual(SetupProgress().minutesLeft, 1)
-        XCTAssertEqual(SetupProgress(extensionOn: true, hasKey: false).minutesLeft, 1)
-    }
-
     func testExtensionMarkerIsWrittenOnceAndHoldsNoData() throws {
         let store = KeychainStore(service: "com.example.SafariScout.tests")
         defer { try? store.delete(account: KeychainStore.extensionSeenAccount) }
