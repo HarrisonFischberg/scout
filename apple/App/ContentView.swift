@@ -94,15 +94,10 @@ struct ContentView: View {
                 case .success:
                     centered {
                         SuccessView(
-                            title: "Scout is ready",
                             message: status.progress.isOptional(.key) && status.progress.hasKey != true
                                 ? "Scout is on in Safari and answers with Apple Intelligence on this device. No key needed."
                                 : "Scout is on in Safari and your key is saved in Keychain.",
-                            nextStepTitle: "Try it now",
-                            nextStepDetail: "Open any page in Safari, tap the menu in the address bar, choose Scout, then tap Summarize this page.",
-                            primaryLabel: "Open Safari",
                             primaryAction: { celebrated = true; screen = .ready; openURL(OnboardingView.scoutPageURL) },
-                            secondaryLabel: "Done",
                             secondaryAction: { celebrated = true; screen = .ready }
                         )
                     }

@@ -7,6 +7,8 @@ import { isVideoText, VIDEO_PAGE_CHARS } from "../context/youtube";
 import { siteStarterLabel } from "../panel/suggestions";
 import type { PageImage } from "./images";
 
+// Thinking tokens also count toward the answer limit.
+export const CHAT_MAX_TOKENS = 16_000;
 export const PAGE_CHAR_BUDGET = 30_000;
 
 // How answers should look in the popup (T029). The popup renders this subset

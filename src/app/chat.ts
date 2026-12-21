@@ -5,8 +5,8 @@
 // the app's native bridge; it is read for each answer and never stored here.
 import { trackReading } from "../chat/reading";
 import { markdownStream, renderMarkdown } from "../chat/markdown";
-import { cachedLook, cacheLook, LOOKS, lookById, pageCache, parseLook, readSharedLook, writeSharedLook, type LookId } from "../panel/look";
-import { answerText, displayHost, linkHref, siteIcon, siteName, type Source } from "../chat/sources";
+import { cachedLook, cacheLook, buildLookPicker, lookById, pageCache, readSharedLook, writeSharedLook, type LookId } from "../panel/look";
+import { answerText, displayHost, sourceToggle } from "../chat/sources";
 import { formatCostLine } from "../cost";
 import type { NativeSend } from "../keychain";
 import { createAnthropic } from "../providers/anthropic";
@@ -166,32 +166,11 @@ function answerFoot(turn: AppTurn, cost?: string): HTMLElement {
   });
   row.appendChild(copy);
   const sources = turn.sources ?? [];
-  let list: HTMLUListElement | null = null;
+  wrap.appendChild(row);
   if (sources.length) {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "sources-toggle";
-    toggle.setAttribute("aria-expanded", "false");
-    const stack = document.createElement("span");
-    stack.className = "site-stack";
-    const seen = new Set<string>();
-    for (const s of sources) {
-      const name = siteName(s.url);
-      if (seen.has(name) || seen.size >= 3) continue;
-      seen.add(name);
-      stack.appendChild(siteIcon(document, s.url));
-    }
-    toggle.append(stack, document.createTextNode(sources.length === 1 ? "1 source" : sources.length + " sources"));
-    list = document.createElement("ul");
-    list.className = "source-list";
-    list.hidden = true;
-    for (const s of sources) list.appendChild(sourceRow(s));
-    toggle.addEventListener("click", () => {
-      const open = toggle.getAttribute("aria-expanded") !== "true";
-      toggle.setAttribute("aria-expanded", String(open));
-      list!.hidden = !open;
-    });
-    row.appendChild(toggle);
+    const list = document.createElement("ul");
+    row.appendChild(sourceToggle(list, sources, displayHost));
+    wrap.appendChild(list);
   }
   if (turn.model) {
     const meta = document.createElement("span");
@@ -199,29 +178,7 @@ function answerFoot(turn: AppTurn, cost?: string): HTMLElement {
     meta.textContent = modelLabel(turn.model) + (cost ? " · " + cost.replace(/^Cost: /, "") : "");
     row.appendChild(meta);
   }
-  wrap.appendChild(row);
-  if (list) wrap.appendChild(list);
   return wrap;
-}
-
-function sourceRow(s: Source): HTMLLIElement {
-  const li = document.createElement("li");
-  const href = linkHref(s.url);
-  const a = document.createElement(href ? "a" : "span");
-  if (href) {
-    a.setAttribute("href", href);
-    a.setAttribute("target", "_blank");
-    a.setAttribute("rel", "noopener noreferrer");
-  }
-  const site = document.createElement("span");
-  site.className = "source-site";
-  site.textContent = displayHost(s.url);
-  const title = document.createElement("span");
-  title.className = "source-title";
-  title.textContent = s.title || s.url;
-  a.append(siteIcon(document, s.url), site, title);
-  li.appendChild(a);
-  return li;
 }
 
 /** A question; with images just sent, their thumbnails; a saved one notes them (images aren't saved). */
@@ -632,41 +589,12 @@ async function syncLook(): Promise<void> {
   if (shared && shared !== document.documentElement.dataset.look) showLook(shared);
 }
 
-function buildLookPicker(): void {
-  const list = $("look-list");
-  for (const look of LOOKS) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "look";
-    input.value = look.id;
-    const sw = document.createElement("span");
-    sw.className = "sw";
-    sw.setAttribute("aria-hidden", "true");
-    for (const c of look.swatch) {
-      const dot = document.createElement("i");
-      dot.style.background = c;
-      sw.appendChild(dot);
-    }
-    const name = document.createElement("span");
-    name.textContent = look.name;
-    const blurb = document.createElement("span");
-    blurb.className = "blurb";
-    blurb.textContent = look.blurb;
-    label.append(input, sw, name, blurb);
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
-      const id = parseLook(input.value);
-      showLook(id);
-      haptic("selection");
-      void writeSharedLook(send, id);
-    });
-    list.appendChild(label);
-  }
-}
-
 function wire(): void {
-  buildLookPicker();
+  buildLookPicker($("look-list"), (id) => {
+    showLook(id);
+    haptic("selection");
+    void writeSharedLook(send, id);
+  });
   showLook(cachedLook(lookCache));
   const select = $<HTMLSelectElement>("model-select");
   for (const m of BUILTIN_MODELS.anthropic) {

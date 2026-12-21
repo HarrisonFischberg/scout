@@ -7,44 +7,11 @@ import { checkSchema, REQUESTS } from "../../src/bridge/messages";
 import { IMAGE_ONLY_QUESTION, IMAGES_NEED_KEY, IMAGES_ONLY_QUESTION, describeImages, fitSize, historyText, imageFiles, questionFor, withImages, type PastedImage } from "../../src/chat/images";
 import { anthropicMessages } from "../../src/providers/anthropic";
 import { APPLE_MODEL } from "../../src/providers/apple";
-import type { ChatRequest, ProviderClient, StreamEvent } from "../../src/providers/types";
-import { ScoutServer, type StartRequest } from "../../src/server/engine";
-import type { NumberedEvent } from "../../src/server/protocol";
+import type { ChatRequest } from "../../src/providers/types";
+import type { StartRequest } from "../../src/server/engine";
+import { client, run } from "./image-server";
 
 const IMG: PastedImage = { mediaType: "image/png", data: "iVBORw0KGgo=", width: 800, height: 600 };
-
-function client(id: "apple" | "anthropic", seen: ChatRequest[], text = "A cat."): ProviderClient {
-  return {
-    id,
-    async *stream(req: ChatRequest) {
-      seen.push(req);
-      const out: StreamEvent[] = [{ type: "text", delta: text }, { type: "usage", usage: { inputTokens: 5, outputTokens: 2 } }, { type: "done" }];
-      for (const ev of out) yield ev;
-    },
-  } as ProviderClient;
-}
-
-function run(req: StartRequest, apple: ProviderClient, keyed: ProviderClient) {
-  const asked: string[] = [];
-  const saved: Array<{ question: string; answer: string }> = [];
-  const s = new ScoutServer({
-    provider: async (_p, model) => {
-      asked.push(model);
-      return model === APPLE_MODEL ? apple : keyed;
-    },
-    tools: async () => [],
-    save: async (e) => void saved.push(e),
-    now: () => 1,
-  });
-  s.start(req);
-  return new Promise<{ events: NumberedEvent[]; asked: string[]; saved: typeof saved }>((resolve) => {
-    const events: NumberedEvent[] = [];
-    s.subscribe(req.message_id, 0, (n) => {
-      events.push(n);
-      if (n.event.kind === "done" || n.event.kind === "error") setTimeout(() => resolve({ events, asked, saved }), 0);
-    });
-  });
-}
 
 const BASE: StartRequest = { message_id: "m1", conv: "c1", provider: "anthropic", model: "claude-haiku-5-5", question: "What breed is this?", history: [], pages: [], scope: "general" };
 
@@ -100,7 +67,7 @@ describe("pasted images: helpers", () => {
 describe("pasted images: the panel's answer engine", () => {
   it("sends the images to the key's model with the question", async () => {
     const seen: ChatRequest[] = [];
-    const { events } = await run({ ...BASE, images: [IMG] }, client("apple", []), client("anthropic", seen));
+    const { events } = await run({ ...BASE, images: [IMG] }, client("apple", [], "A cat."), client("anthropic", seen, "A cat."));
     expect(events[events.length - 1]?.event).toEqual({ kind: "done", text: "A cat." });
     const last = seen[0]!.messages[seen[0]!.messages.length - 1]!;
     expect(last.content).toEqual([
@@ -114,7 +81,7 @@ describe("pasted images: the panel's answer engine", () => {
     const { asked, events } = await run(
       { ...BASE, model: APPLE_MODEL, fallback: { provider: "anthropic", model: "claude-haiku-5-5" }, images: [IMG] },
       client("apple", appleSeen, "Apple"),
-      client("anthropic", []),
+      client("anthropic", [], "A cat."),
     );
     expect(appleSeen).toHaveLength(0);
     expect(asked).toEqual(["claude-haiku-5-5"]);
@@ -122,12 +89,12 @@ describe("pasted images: the panel's answer engine", () => {
   });
 
   it("with only Apple's model, says images need a key", async () => {
-    const { events } = await run({ ...BASE, model: APPLE_MODEL, images: [IMG] }, client("apple", []), client("anthropic", []));
+    const { events } = await run({ ...BASE, model: APPLE_MODEL, images: [IMG] }, client("apple", [], "A cat."), client("anthropic", [], "A cat."));
     expect(events[events.length - 1]?.event).toMatchObject({ kind: "error", message: IMAGES_NEED_KEY });
   });
 
   it("saves the question text only", async () => {
-    const { saved } = await run({ ...BASE, images: [IMG] }, client("apple", []), client("anthropic", []));
+    const { saved } = await run({ ...BASE, images: [IMG] }, client("apple", [], "A cat."), client("anthropic", [], "A cat."));
     expect(JSON.stringify(saved)).not.toContain(IMG.data);
     expect(saved[0]?.question).toBe("What breed is this?");
   });
@@ -138,7 +105,7 @@ describe("pasted images: the iPhone app's chat", () => {
     const claudeSeen: ChatRequest[] = [];
     const appleSeen: ChatRequest[] = [];
     const r = await ask({
-      claude: { client: client("anthropic", claudeSeen), model: "claude-haiku-5-5" },
+      claude: { client: client("anthropic", claudeSeen, "A cat."), model: "claude-haiku-5-5" },
       apple: client("apple", appleSeen, "Apple"),
       appleFirst: true,
       history: [],

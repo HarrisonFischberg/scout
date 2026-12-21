@@ -44,8 +44,6 @@ struct SetupProgress: Equatable {
     var isComplete: Bool { doneCount == total }
     /// The first step not done yet: the one step that gets the screen's emphasis.
     var current: Step? { steps.first { !isDone($0) } }
-    /// Honest estimate from what is left: about half a minute per step.
-    var minutesLeft: Int { max(1, Int((Double(total - doneCount) * 0.5).rounded(.up))) }
 }
 
 @MainActor @Observable
@@ -74,6 +72,13 @@ final class SetupStatus {
         guard revision == requested, !Task.isCancelled else { return }
         progress = SetupProgress(extensionOn: on, hasKey: nil, appleReady: Self.appleModelReady)
         #else
+        #if DEBUG
+        // Exercise first launch without reading or clearing the phone's shared Keychain.
+        if UserDefaults.standard.bool(forKey: "UITestFirstLaunch") {
+            progress = SetupProgress(extensionOn: false, hasKey: false)
+            return
+        }
+        #endif
         // Keychain queries can block while the phone is unlocking.
         let (hasKey, seen) = await Task.detached(priority: .userInitiated) { [store, accounts = Self.providerAccounts] in
             let hasKey = accounts.contains { (try? store.contains(account: $0)) == true }

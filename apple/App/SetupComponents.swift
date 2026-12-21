@@ -131,14 +131,10 @@ struct StagedProgressView: View {
 /// The finish of a flow: a big check, one line of what happened, one next
 /// step as the only filled button, and a .success haptic.
 struct SuccessView: View {
-    let title: String
+    private let title = "Scout is ready"
     let message: String
-    let nextStepTitle: String
-    let nextStepDetail: String
-    let primaryLabel: String
     let primaryAction: () -> Void
-    var secondaryLabel: String?
-    var secondaryAction: (() -> Void)?
+    let secondaryAction: () -> Void
 
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -163,10 +159,10 @@ struct SuccessView: View {
             }
             .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 6) {
-                Text(nextStepTitle)
+                Text("Try it now")
                     .font(.system(.headline))
                     .foregroundStyle(Color.trailInk)
-                Text(nextStepDetail)
+                Text("Open any page in Safari, tap the menu in the address bar, choose Scout, then tap Summarize this page.")
                     .font(.system(.body))
                     .foregroundStyle(Color.trailMuted)
             }
@@ -175,12 +171,10 @@ struct SuccessView: View {
             .background(Color.trailSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.trailHairline))
             .accessibilityElement(children: .combine)
-            Button(primaryLabel, action: primaryAction)
+            Button("Open Safari", action: primaryAction)
                 .buttonStyle(AccentButtonStyle())
-            if let secondaryLabel, let secondaryAction {
-                Button(secondaryLabel, action: secondaryAction)
-                    .font(.system(.body))
-            }
+            Button("Done", action: secondaryAction)
+                .font(.system(.body))
         }
         .padding(24)
         .frame(maxWidth: 560)

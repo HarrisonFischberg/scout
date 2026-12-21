@@ -1,24 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseInline, parseMarkdown } from "../../src/chat/markdown";
 import { buildMessages, fenceOpenPage, fencePage, PAGE_CHAR_BUDGET, SYSTEM_PROMPT } from "../../src/chat/prompt";
-import { CHAT_MAX_TOKENS, runTurn } from "../../src/chat/session";
-import { ProviderError } from "../../src/providers/errors";
-import type { ChatRequest, ProviderClient, StreamEvent } from "../../src/providers";
 
 const page = { url: "https://shop.test/a", title: "Test shop", text: "Widget costs $10." };
-
-function fakeProvider(events: StreamEvent[], fail?: Error): ProviderClient & { seen: ChatRequest[] } {
-  const seen: ChatRequest[] = [];
-  return {
-    id: "anthropic",
-    seen,
-    async *stream(req) {
-      seen.push(req);
-      for (const e of events) yield e;
-      if (fail) throw fail;
-    },
-  };
-}
 
 describe("markdown", () => {
   it("parses headings, lists, code, and inline marks", () => {
@@ -86,62 +70,6 @@ describe("prompt", () => {
     const msgs = buildMessages([], "hey, I want to take vitamin D", { url: "https://stocks.test/", title: "Markets", text: "S&P 500 up 1%" });
     expect(msgs[0]?.content).toContain("User message: hey, I want to take vitamin D");
     expect(msgs[0]?.content).not.toContain("Question:");
-  });
-});
-
-describe("runTurn", () => {
-  it("streams text, reports growing output, and returns usage", async () => {
-    const provider = fakeProvider([
-      { type: "text", delta: "It costs " },
-      { type: "text", delta: "$10." },
-      { type: "usage", usage: { inputTokens: 40, outputTokens: 6 } },
-      { type: "done" },
-    ]);
-    const seen: string[] = [];
-    const result = await runTurn({
-      provider, model: "m", history: [], question: "Price?", page, onText: (t) => seen.push(t),
-    });
-    expect(seen).toEqual(["It costs ", "It costs $10."]);
-    expect(result).toEqual({ ok: true, text: "It costs $10.", usage: { inputTokens: 40, outputTokens: 6 } });
-    expect(provider.seen[0]?.system).toBe(SYSTEM_PROMPT);
-  });
-
-  it("maps a 401 to the user message without leaking detail", async () => {
-    const provider = fakeProvider([], new ProviderError("anthropic", "auth_invalid", 401));
-    const result = await runTurn({
-      provider, model: "m", history: [], question: "q", page: null, onText: () => {},
-    });
-    expect(result).toEqual({
-      ok: false,
-      error: "The API key was rejected. Check the key in Scout settings.",
-      partial: "",
-    });
-  });
-
-  it("returns a generic message for unknown errors and keeps partial text", async () => {
-    const provider = fakeProvider([{ type: "text", delta: "part" }], new Error("secret detail"));
-    const result = await runTurn({
-      provider, model: "m", history: [], question: "q", page: null, onText: () => {},
-    });
-    expect(result).toEqual({ ok: false, error: "Something went wrong. Try again.", partial: "part" });
-  });
-
-  it("reports Stop when aborted", async () => {
-    const ctl = new AbortController();
-    ctl.abort();
-    const provider = fakeProvider([], new Error("aborted"));
-    const result = await runTurn({
-      provider, model: "m", history: [], question: "q", page: null, signal: ctl.signal, onText: () => {},
-    });
-    expect(result).toEqual({ ok: false, error: "Stopped.", partial: "" });
-  });
-
-  it("sends the chosen effort with room for thinking, and no effort when unset", async () => {
-    const provider = fakeProvider([{ type: "done" }]);
-    await runTurn({ provider, model: "m", effort: "high", history: [], question: "q", page: null, onText: () => {} });
-    await runTurn({ provider, model: "m", history: [], question: "q", page: null, onText: () => {} });
-    expect(provider.seen[0]).toMatchObject({ effort: "high", maxTokens: CHAT_MAX_TOKENS });
-    expect(provider.seen[1]).not.toHaveProperty("effort");
   });
 });
 

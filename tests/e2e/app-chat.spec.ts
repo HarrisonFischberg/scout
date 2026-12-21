@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { sse } from "./worker";
 
 // The Scout app's own chat (src/app/chat.ts, owner request 2026-11-01), loaded
 // from a file URL as the iOS app loads it (run `npm run build` first). The
@@ -6,10 +7,6 @@ import { expect, test, type Page } from "@playwright/test";
 // is mocked at the network layer: no live API call.
 const PAGE = new URL("../../apple/App/Chat/chat.html", import.meta.url).href;
 const KEY = "sk-ant-test-synthetic-key-0000000000";
-
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 
 const ANSWER = sse([
   { type: "message_start", message: { usage: { input_tokens: 40, output_tokens: 1 } } },

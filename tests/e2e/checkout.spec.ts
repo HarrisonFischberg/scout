@@ -1,15 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Diagnostics run #20 (2026-10-16): Find coupons on a Shopify checkout page.
 // Drives the built popup and the built content script (run `npm run build`
 // first) against tests/fixtures/shopify-checkout.html in a second page, with a
 // mock model. Synthetic store and codes only; no live provider or merchant.
 // Not run in the sandbox (launch-blockers 12).
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
-
 function codesTurn(codes: string[]): string {
   return sse([
     { type: "message_start", message: { usage: { input_tokens: 15, output_tokens: 1 } } },
@@ -96,8 +92,6 @@ async function open(page: Page, opts: { shopify: boolean; codes: string[]; fixtu
   }, shop.url());
   // Find coupons runs in the background worker, next to the panel (src/server/coupon-host.ts).
   await withWorker(page);
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", (r) =>
     r.fulfill({ status: 200, contentType: "text/event-stream", body: codesTurn(opts.codes) }),
   );
