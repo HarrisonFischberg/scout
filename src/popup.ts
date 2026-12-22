@@ -20,7 +20,7 @@ import { originLabel } from "./coupons/candidates";
 import { couponStatusText, duration } from "./coupons/finder";
 import { formatCostLine, formatUsd } from "./cost";
 import { scoutPriceFor } from "./agent/openai-prices";
-import { loadTaskSpending, saveTaskLimit, saveTaskPrice } from "./settings/spending";
+import { resolveTaskSpending, saveTaskLimit, saveTaskPrice } from "./settings/spending";
 import { BUTTON_KEY, buildReport, CRASH_KEY, describeBrowser, Diagnostics, disabledRun, DIAG_KEY, parseButtonFailures, parseCrashes, SUPPORT_DRAFT_KEY, SUPPORT_EMAIL, supportMail, watchCrashes, type ButtonFailure, type Crash, type RunHandle, type RunKind } from "./diagnostics";
 import { createKeychain, nativeSend, type Provider } from "./keychain";
 import { BridgeError, envelope, newRequestId, request, type Envelope } from "./bridge/messages";
@@ -3773,7 +3773,7 @@ async function main(): Promise<void> {
   let spendingView = 0;
   let savedLimit = "";
 
-  async function renderSpending(): Promise<void> {
+  async function renderSpending(refresh = false, status = ""): Promise<void> {
     const view = ++spendingView;
     const { provider, model } = settings;
     spendStatus.textContent = priceHelp.textContent = "";
@@ -3781,18 +3781,24 @@ async function main(): Promise<void> {
     rateFields.hidden = true;
     try {
       if (!storage) throw new Error("no storage");
-      const { maxUsd, price } = await loadTaskSpending(storage, provider, model);
+      const { maxUsd, price, automatic } = await resolveTaskSpending(storage, provider, model, consent.has(provider), refresh);
       if (view !== spendingView) return;
       limitInput.disabled = false;
       savedLimit = String(maxUsd);
       limitInput.value = savedLimit;
       const builtIn = scoutPriceFor(model);
-      priceHelp.textContent = builtIn
-        ? "Base rates per million tokens for " + model + " · $" + builtIn.inputPerMTok + " input, $" + builtIn.outputPerMTok + " output."
-        : "Enter your provider’s prices per million tokens for " + model + " to enable Scout tasks.";
+      const rates = builtIn ?? automatic;
+      priceHelp.textContent = rates
+        ? `Base rates per million tokens for ${model} · $${rates.inputPerMTok} input, $${rates.outputPerMTok} output.`
+          + (automatic ? " From Models.dev. Enter both prices below to override." : "")
+        : price ? "Using your prices per million tokens. Clear both fields to retry automatic pricing."
+          : "Enter your provider’s prices per million tokens to enable Scout tasks.";
       inputPrice.value = price ? String(price.inputPerMTok) : "";
       outputPrice.value = price ? String(price.outputPerMTok) : "";
+      inputPrice.placeholder = automatic ? String(automatic.inputPerMTok) : "";
+      outputPrice.placeholder = automatic ? String(automatic.outputPerMTok) : "";
       rateFields.hidden = !!builtIn;
+      spendStatus.textContent = status;
     } catch {
       if (view === spendingView) spendStatus.textContent = "Could not load spending settings. Reopen Settings to retry.";
     }
@@ -3818,7 +3824,9 @@ async function main(): Promise<void> {
           inputPerMTok: amount(inputPrice), outputPerMTok: amount(outputPrice),
         });
       }
-      if (view === spendingView) spendStatus.textContent = limit ? "Task limit saved." : "Model prices updated.";
+      if (view !== spendingView) return;
+      if (limit) spendStatus.textContent = "Task limit saved.";
+      else await renderSpending(false, "Model prices updated.");
     } catch (error) {
       if (view !== spendingView) return;
       if (limit) limitInput.value = savedLimit;
@@ -4106,7 +4114,10 @@ async function main(): Promise<void> {
     const v = effortSel.value;
     void persist({ ...settings, effort: v === "default" || (modelInfo(settings.model)?.efforts ?? []).includes(v as Effort) ? (v as EffortSetting) : "default" });
   });
-  modelsRefresh.addEventListener("click", () => void refreshModels(true));
+  modelsRefresh.addEventListener("click", () => {
+    void refreshModels(true);
+    void renderSpending(true);
+  });
   retentionSel.addEventListener("change", () => {
     void persist({ ...settings, retention: parseSettings({ retention: retentionSel.value }).retention }).then(refreshSettings);
   });

@@ -1,6 +1,9 @@
 // The limit applies to each new task. Rates are independent for each provider
 // and model, so switching models never reuses another model's prices.
+import { catalogPrice } from "../agent/catalog";
+import { scoutPriceFor } from "../agent/openai-prices";
 import type { ModelPrice } from "../cost";
+import { APPLE_MODEL } from "../providers/apple";
 import type { StorageArea } from "./settings";
 
 export const DEFAULT_TASK_USD = 1;
@@ -25,6 +28,14 @@ export async function loadTaskSpending(storage: StorageArea | undefined, provide
   const rate = saved[key] as Partial<ModelPrice> | undefined;
   if (!positive(rate?.inputPerMTok) || !positive(rate?.outputPerMTok)) return { maxUsd };
   return { maxUsd, price: { inputPerMTok: rate.inputPerMTok, outputPerMTok: rate.outputPerMTok } };
+}
+
+/** Called after provider consent. Built-in and user-entered rates need no network. */
+export async function resolveTaskSpending(storage: StorageArea | undefined, provider: string, model: string,
+  allowLookup: boolean, refresh = false): Promise<TaskSpending & { automatic?: ModelPrice }> {
+  const saved = await loadTaskSpending(storage, provider, model);
+  if (!storage || !allowLookup || model === APPLE_MODEL || saved.price || scoutPriceFor(model)) return saved;
+  return { ...saved, automatic: await catalogPrice(storage, provider, model, refresh) };
 }
 
 export async function saveTaskLimit(storage: StorageArea, maxUsd: number): Promise<void> {

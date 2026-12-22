@@ -6,6 +6,14 @@ import type { ChatRequest } from "../../src/providers/types";
 const req: ChatRequest = { model: "claude-sonnet-5-5", maxTokens: 8000, messages: [{ role: "user", content: "Next" }] };
 
 describe("Scout per-task spend", () => {
+  it("allows Sonnet 5.6 without custom prices and charges its published rates", () => {
+    const request = { ...req, model: "claude-sonnet-5-6" };
+    const budget = new TaskSpending(request.model, 1);
+    expect(budget.preflight(request)).toBe(request.maxTokens);
+    budget.charge(request, { inputTokens: 1500, outputTokens: 500 });
+    expect(budget.spentUsd).toBeCloseTo(0.008, 10);
+  });
+
   it("shrinks output before a request, reserving tools, system, message and images", () => {
     const budget = new TaskSpending(req.model, 0.035);
     const basic = budget.preflight(req);

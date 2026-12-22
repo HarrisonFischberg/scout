@@ -9,7 +9,7 @@ import { runTask, type ConfirmDecision, type ConfirmRequest, type OverlayCommand
 import { change, expand, library, type WorkflowRun } from "../workflows/library";
 import { runWorkflow, type Plan } from "../workflows/runner";
 import { TaskSpending } from "../agent/spending";
-import { loadTaskSpending } from "../settings/spending";
+import { resolveTaskSpending } from "../settings/spending";
 import { AgentControl } from "../agent/control";
 import { BridgeError, envelope, type MessageSender } from "../bridge/messages";
 import type { PortLike } from "../bridge/port";
@@ -164,8 +164,8 @@ export class TaskHost {
     // Fails here (no consent, no key) before anything is shown on the page.
     const provider = await this.deps.provider(settings.provider, settings.model);
 
-    const limits = await loadTaskSpending(this.deps.storage, settings.provider, settings.model);
-    const spending = new TaskSpending(settings.model, limits.maxUsd, limits.price);
+    const limits = await resolveTaskSpending(this.deps.storage, settings.provider, settings.model, true);
+    const spending = new TaskSpending(settings.model, limits.maxUsd, limits.price ?? limits.automatic);
     let plan: Plan | undefined;
     if (p.workflow) {
       if (p.source !== "panel" || tab.incognito || !this.deps.storage) throw new BridgeError("blocked-by-user", "Open Workflows in a regular Safari tab.");

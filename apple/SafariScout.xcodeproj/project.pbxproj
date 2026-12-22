@@ -671,7 +671,7 @@
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai;
 				PRODUCT_NAME = "Scout for Safari";
 				SDKROOT = macosx;
@@ -697,7 +697,7 @@
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai;
 				PRODUCT_NAME = "Scout for Safari";
 				SDKROOT = macosx;
@@ -737,7 +737,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.harrisonfischberg.Scoutai.shared";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai;
 				PRODUCT_NAME = "Scout for Safari";
 				SDKROOT = iphoneos;
@@ -827,7 +827,7 @@
 				INFOPLIST_FILE = Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.harrisonfischberg.Scoutai.shared";
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai.Extension;
 				PRODUCT_NAME = "Scout for Safari Extension";
 				SDKROOT = iphoneos;
@@ -856,7 +856,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.harrisonfischberg.Scoutai.shared";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai;
 				PRODUCT_NAME = "Scout for Safari";
 				SDKROOT = iphoneos;
@@ -876,7 +876,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extension/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai.Extension;
 				PRODUCT_NAME = "Scout for Safari Extension";
 				SDKROOT = macosx;
@@ -975,7 +975,7 @@
 				INFOPLIST_FILE = Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.harrisonfischberg.Scoutai.shared";
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai.Extension;
 				PRODUCT_NAME = "Scout for Safari Extension";
 				SDKROOT = iphoneos;
@@ -995,7 +995,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extension/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.1;
+				MARKETING_VERSION = 1.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.harrisonfischberg.Scoutai.Extension;
 				PRODUCT_NAME = "Scout for Safari Extension";
 				SDKROOT = macosx;
