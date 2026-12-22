@@ -167,3 +167,9 @@ describe("a run on the cart page", () => {
     expect(done.summary).toContain("KCMO15");
   }, 60_000);
 });
+
+it("collects later offers on long rendered deals pages before ranking", () => {
+  const codes = Array.from({ length: 20 }, (_, i) => "DEAL" + (100 + i));
+  const tree = parseHtml(codes.map(code => "<p>Promo Code: " + code + "</p>").join(""));
+  expect(pageCodes(tree.root).map(c => c.code)).toEqual(codes);
+});

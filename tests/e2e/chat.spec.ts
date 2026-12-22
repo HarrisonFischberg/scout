@@ -1,13 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Loads the built popup (run `npm run build` first) with a stubbed `browser`
 // namespace. The provider is mocked at the network layer: no live API call.
 const PAGE = { url: "https://shop.test/a", title: "Test shop", text: "Widget costs $10. Free shipping." };
-
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 
 const ANSWER = sse([
   { type: "message_start", message: { usage: { input_tokens: 30, output_tokens: 1 } } },
@@ -19,7 +15,7 @@ const ANSWER = sse([
   { type: "message_stop" },
 ]);
 
-async function openPopup(page: Page, opts: { key: string | null; apple?: boolean; appleText?: string }): Promise<{ bodies: string[] }> {
+async function openPopup(page: Page, opts: { key: string | null; apple?: boolean; appleText?: string; pageText?: string }): Promise<{ bodies: string[] }> {
   const bodies: string[] = [];
   await page.addInitScript(
     ({ key, pageData, apple, appleText }) => {
@@ -51,10 +47,8 @@ async function openPopup(page: Page, opts: { key: string | null; apple?: boolean
       };
       (globalThis as unknown as { browser: unknown }).browser = stub;
     },
-    { key: opts.key, pageData: PAGE, apple: opts.apple === true, appleText: opts.appleText ?? "On device: the widget costs $10." },
+    { key: opts.key, pageData: opts.pageText ? { ...PAGE, text: opts.pageText } : PAGE, apple: opts.apple === true, appleText: opts.appleText ?? "On device: the widget costs $10." },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", async (r) => {
     bodies.push(r.request().postData() ?? "");
     await r.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });
@@ -360,8 +354,6 @@ test("a provider fallback is announced in the conversation", async ({ page }) =>
       },
     };
   });
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await withWorker(page);
   await page.goto("/popup.html");
   await expect(page.getByLabel("Ask about this page")).toBeVisible();
@@ -502,3 +494,29 @@ test.describe("iPhone reading position", () => {
     });
   }
 });
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "iPhone touch" : "Mac", () => {
+    test.use({ isMobile: mobile, hasTouch: mobile, viewport: mobile ? { width: 390, height: 640 } : { width: 400, height: 600 } });
+    test("source chip finds the matching passage and handles unavailable highlights", async ({ page }) => {
+      const phrase = "Returns are accepted within 30 days";
+      await openPopup(page, {
+        key: null, apple: true, appleText: phrase + " [1].", pageText: "Welcome! ".repeat(30) + phrase + ".",
+      });
+      await page.getByLabel("Ask about this page").fill("Summarize this page");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("group", { name: "Answer actions" })).toBeVisible();
+      const chip = page.locator("a.cite").first();
+      if (mobile) await chip.tap();
+      else await chip.click();
+      const card = page.locator("#source-card");
+      await expect(card.locator(".cite-snippet")).toHaveText("“" + phrase + "”");
+      const show = card.getByRole("button", { name: "Show on page" });
+      if (mobile) await show.tap();
+      else await show.click();
+      // The browser stub only returns page data, never a successful live match.
+      await expect(card).toContainText("Passage unavailable");
+      await expect(card.getByRole("link")).toHaveAttribute("href", PAGE.url);
+    });
+  });
+}

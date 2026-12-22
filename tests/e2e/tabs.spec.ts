@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Loads the built popup (run `npm run build` first) with a stubbed `browser`
 // namespace holding two fixture tabs. The provider is mocked at the network
@@ -12,10 +12,6 @@ const PAGES: Record<number, { url: string; title: string; text: string }> = {
   1: { url: TABS[0]!.url, title: TABS[0]!.title, text: "Widget costs $10. Free shipping." },
   2: { url: TABS[1]!.url, title: TABS[1]!.title, text: "Customers rate the Widget 4.5 stars." },
 };
-
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 
 const ANSWER = sse([
   { type: "message_start", message: { usage: { input_tokens: 60, output_tokens: 1 } } },
@@ -43,6 +39,12 @@ async function openPopup(page: Page, opts: { backgroundReadFails?: boolean } = {
         // Sharing with the provider already allowed (consent.spec.ts covers asking).
         storage: { local: { get: async (k: string | string[]) => (([] as string[]).concat(k).includes("aiConsent") ? { aiConsent: { anthropic: { at: 1, version: 3 }, openai: { at: 1, version: 3 } } } : {}), set: async () => undefined, clear: async () => undefined } },
         tabs: {
+          update: async (id: number) => {
+            const state = globalThis as unknown as { __switches?: number[] };
+            (state.__switches ??= []).push(id);
+            if (id === 2) (globalThis as unknown as { __scoutDropPorts: () => void }).__scoutDropPorts();
+            for (const t of tabs) t.active = t.id === id;
+          },
           query: async (info: { active?: boolean }) => {
             if (!info.active) {
               const state = globalThis as unknown as { __lists?: number };
@@ -66,8 +68,6 @@ async function openPopup(page: Page, opts: { backgroundReadFails?: boolean } = {
     },
     { tabs: TABS, pages: PAGES, backgroundReadFails: opts.backgroundReadFails === true },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", async (r) => {
     bodies.push(r.request().postData() ?? "");
     await r.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });
@@ -220,4 +220,36 @@ test("opening Scout and ordinary typing do not enumerate unrelated tabs", async 
   await expect(page.getByRole("option", { name: /Reviews of Widget/ })).toBeVisible();
   await input.fill("@review");
   expect(await lists()).toBe(1);
+});
+
+test("foreground recovery survives a port disconnect and compares automatically", async ({ page }) => {
+  const { bodies } = await openPopup(page, { backgroundReadFails: true });
+  await page.getByLabel("Ask about this page").fill("Focus on value.");
+  await prepareComparison(page);
+  await page.getByRole("button", { name: "Send" }).click();
+  const visit = page.getByRole("button", { name: "Visit tabs and compare" });
+  await expect(visit).toBeVisible();
+  expect(bodies).toHaveLength(0);
+  await visit.click();
+  await expect(page.getByRole("log")).toContainText("rated 4.5 stars");
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toContain("Focus on value.");
+  expect(bodies[0]).toContain("Widget costs $10.");
+  expect(bodies[0]).toContain("Customers rate the Widget");
+  expect(await page.evaluate(() => (globalThis as unknown as { __switches: number[] }).__switches)).toEqual([2, 1]);
+});
+
+test("foreground recovery refuses a newly navigated tab", async ({ page }) => {
+  const { bodies } = await openPopup(page, { backgroundReadFails: true });
+  await prepareComparison(page);
+  await page.getByRole("button", { name: "Send" }).click();
+  const visit = page.getByRole("button", { name: "Visit tabs and compare" });
+  await expect(visit).toBeVisible();
+  await page.evaluate(async () => {
+    const api = (globalThis as unknown as { browser: { tabs: { query: (args: object) => Promise<{ url: string }[]> } } }).browser;
+    (await api.tabs.query({}))[1]!.url += "/different";
+  });
+  await visit.click();
+  await expect(page.getByRole("log")).toContainText("Comparison stopped");
+  expect(bodies).toHaveLength(0);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runTurn } from "../../src/chat/session";
+import { ask } from "../../src/app/ask";
 import { createProvider, ProviderError, type FetchLike } from "../../src/providers";
 import { checkKey } from "../../src/providers/keytest";
 import { loadModelList } from "../../src/providers/models";
@@ -17,26 +17,10 @@ import {
   WorkerConsent,
 } from "../../src/settings/consent";
 import { deleteAllData, type StorageArea } from "../../src/settings/settings";
+import { fakeStorage } from "./fake-storage";
 
 // App Store Review Guideline 5.1.2(i): nothing reaches a third-party AI
 // provider before the user allows it. Synthetic data, no network.
-function fakeStorage(initial: Record<string, unknown> = {}): StorageArea & { data: Record<string, unknown> } {
-  const data = { ...initial };
-  return {
-    data,
-    async get(keys) {
-      const list = Array.isArray(keys) ? keys : [keys];
-      return Object.fromEntries(list.filter((k) => k in data).map((k) => [k, data[k]]));
-    },
-    async set(items) {
-      Object.assign(data, items);
-    },
-    async clear() {
-      for (const k of Object.keys(data)) delete data[k];
-    },
-  };
-}
-
 const NOW = Date.UTC(2026, 9, 16);
 const okFetch = (): FetchLike & { mock: { calls: unknown[][] } } =>
   vi.fn(async () => new Response("{}", { status: 200 })) as unknown as FetchLike & { mock: { calls: unknown[][] } };
@@ -155,17 +139,14 @@ describe("gatedFetch: no request reaches a provider before Allow", () => {
     const c = await Consent.load(fakeStorage());
     const inner = okFetch();
     const provider = createProvider("anthropic", { apiKey: "sk-ant-test-synthetic", fetch: gatedFetch((p) => c.has(p), inner) });
-    const result = await runTurn({
-      provider,
-      model: "claude-sonnet-5-5",
+    const result = await ask({
+      claude: { client: provider, model: "claude-sonnet-5-5" },
       history: [],
       question: "What does this page say?",
-      page: { url: "https://shop.test/", title: "Shop", text: "Synthetic page text" },
       onText: () => undefined,
     });
     expect(inner).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ ok: false });
-    expect(result.ok ? "" : result.error).toMatch(/permission/i);
+    expect(result.error).toMatch(/permission/i);
   });
 
   it("OpenAI client keeps the consent error instead of reporting a network error", async () => {

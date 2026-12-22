@@ -19,9 +19,9 @@ import {
 } from "../../src/context/instagram";
 import { INSTAGRAM_SITE, INSTAGRAM_SUGGESTIONS, INSTAGRAM_SUMMARY_PROMPT, suggestionsFor } from "../../src/panel/suggestions";
 import { APPLE_MODEL } from "../../src/providers/apple";
-import type { ChatRequest, ProviderClient, StreamEvent } from "../../src/providers/types";
-import { ScoutServer, type StartRequest } from "../../src/server/engine";
-import type { NumberedEvent } from "../../src/server/protocol";
+import type { ChatRequest } from "../../src/providers/types";
+import type { StartRequest } from "../../src/server/engine";
+import { client, run } from "./image-server";
 
 const PIC: PageImage = { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRg==", width: 608, height: 1080, label: "Video frame at 0:03 of 0:12" };
 
@@ -180,46 +180,13 @@ describe("Instagram starters", () => {
   });
 });
 
-function client(id: "apple" | "anthropic", seen: ChatRequest[], text = "Camp breakfast."): ProviderClient {
-  return {
-    id,
-    async *stream(req: ChatRequest) {
-      seen.push(req);
-      const out: StreamEvent[] = [{ type: "text", delta: text }, { type: "usage", usage: { inputTokens: 5, outputTokens: 2 } }, { type: "done" }];
-      for (const ev of out) yield ev;
-    },
-  } as ProviderClient;
-}
-
-function run(req: StartRequest, apple: ProviderClient, keyed: ProviderClient) {
-  const asked: string[] = [];
-  const saved: unknown[] = [];
-  const s = new ScoutServer({
-    provider: async (_p, model) => {
-      asked.push(model);
-      return model === APPLE_MODEL ? apple : keyed;
-    },
-    tools: async () => [],
-    save: async (e) => void saved.push(e),
-    now: () => 1,
-  });
-  s.start(req);
-  return new Promise<{ events: NumberedEvent[]; asked: string[]; saved: unknown[] }>((resolve) => {
-    const events: NumberedEvent[] = [];
-    s.subscribe(req.message_id, 0, (n) => {
-      events.push(n);
-      if (n.event.kind === "done" || n.event.kind === "error") setTimeout(() => resolve({ events, asked, saved }), 0);
-    });
-  });
-}
-
 const PAGE = { url: READ.url, title: "Reel", text: instagramPageText(READ, "reel"), images: [PIC] };
 const BASE: StartRequest = { message_id: "m1", conv: "c1", provider: "anthropic", model: "claude-haiku-5-5", question: "What happens in it?", history: [], pages: [PAGE], scope: "page" };
 
 describe("page pictures in the answer engine", () => {
   it("sends the frames after the question, each named, and marked as page content", async () => {
     const seen: ChatRequest[] = [];
-    await run(BASE, client("apple", []), client("anthropic", seen));
+    await run(BASE, client("apple", [], "Camp breakfast."), client("anthropic", seen, "Camp breakfast."));
     const last = seen[0]!.messages[seen[0]!.messages.length - 1]!;
     expect(Array.isArray(last.content)).toBe(true);
     const parts = last.content as Array<{ type: string; text?: string; data?: string }>;
@@ -232,7 +199,7 @@ describe("page pictures in the answer engine", () => {
   it("numbers page pictures after the user's own pasted images", async () => {
     const seen: ChatRequest[] = [];
     const pasted = { mediaType: "image/png" as const, data: "iVBORw0KGgo=", width: 10, height: 10 };
-    await run({ ...BASE, images: [pasted] }, client("apple", []), client("anthropic", seen));
+    await run({ ...BASE, images: [pasted] }, client("apple", [], "Camp breakfast."), client("anthropic", seen, "Camp breakfast."));
     const parts = seen[0]!.messages[seen[0]!.messages.length - 1]!.content as Array<{ type: string; text?: string; data?: string }>;
     expect(parts.map((p) => p.type)).toEqual(["text", "image", "image"]);
     expect(parts[1]!.data).toBe(pasted.data);
@@ -242,21 +209,21 @@ describe("page pictures in the answer engine", () => {
 
   it("with a key, skips Apple first (Apple can't see the pictures)", async () => {
     const appleSeen: ChatRequest[] = [];
-    const { asked } = await run({ ...BASE, model: APPLE_MODEL, fallback: { provider: "anthropic", model: "claude-haiku-5-5" } }, client("apple", appleSeen), client("anthropic", []));
+    const { asked } = await run({ ...BASE, model: APPLE_MODEL, fallback: { provider: "anthropic", model: "claude-haiku-5-5" } }, client("apple", appleSeen, "Camp breakfast."), client("anthropic", [], "Camp breakfast."));
     expect(appleSeen).toHaveLength(0);
     expect(asked).toEqual(["claude-haiku-5-5"]);
   });
 
   it("with only Apple's model, answers from the page text without the pictures", async () => {
     const appleSeen: ChatRequest[] = [];
-    const { events } = await run({ ...BASE, model: APPLE_MODEL }, client("apple", appleSeen, "A camp breakfast reel."), client("anthropic", []));
+    const { events } = await run({ ...BASE, model: APPLE_MODEL }, client("apple", appleSeen, "A camp breakfast reel."), client("anthropic", [], "Camp breakfast."));
     expect(events[events.length - 1]?.event).toEqual({ kind: "done", text: "A camp breakfast reel." });
     expect(JSON.stringify(appleSeen)).not.toContain(PIC.data);
     expect(JSON.stringify(appleSeen)).toContain("May be an image of 1 person");
   });
 
   it("never saves the pictures with the chat", async () => {
-    const { saved } = await run(BASE, client("apple", []), client("anthropic", []));
+    const { saved } = await run(BASE, client("apple", [], "Camp breakfast."), client("anthropic", [], "Camp breakfast."));
     expect(JSON.stringify(saved)).not.toContain(PIC.data);
   });
 });

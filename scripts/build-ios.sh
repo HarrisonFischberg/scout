@@ -2,9 +2,8 @@
 # Builds the extension and the iOS app, then installs it on a connected
 # iPhone or iPad (cable or same Wi-Fi). Does not launch the app: Safari picks
 # up the new extension on its own.
-# Signing: Xcode automatic signing with the team in the project
-# (scripts/set-ios-signing.rb); -allowProvisioningUpdates lets Xcode fetch
-# or renew the development profile.
+# Xcode uses the project's signing team. -allowProvisioningUpdates lets
+# Xcode fetch or renew the development profile.
 # Device: SCOUT_IOS_DEVICE (UDID or name), else the first paired physical
 # iOS device, preferring one already connected.
 # Needs to run outside the sandbox (devicectl, provisioning, Keychain).

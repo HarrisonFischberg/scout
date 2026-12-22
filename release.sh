@@ -3,7 +3,7 @@
 #   ./release.sh [ios|mac|chrome|firefox|all] [--beta] [--live] [--version X.Y]
 # Dry run by default: builds and checks everything, uploads nothing. --live
 # publishes. --beta sends iOS/Mac to TestFlight instead of App Review.
-# --version sets the App Store version (default 1.0); TestFlight keeps its 0.N.
+# --version sets the App Store version (default 1.6.1); TestFlight keeps its 0.N.
 # Secrets come only from environment variables; none are stored in the repo.
 set -euo pipefail
 cd "$(dirname "$0")"

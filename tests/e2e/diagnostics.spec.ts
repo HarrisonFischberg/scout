@@ -52,8 +52,6 @@ async function openPopup(page: Page): Promise<void> {
     },
     { key: KEY, pageData: PAGE },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await withWorker(page);
   await page.goto("/popup.html");

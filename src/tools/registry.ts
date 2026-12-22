@@ -35,9 +35,9 @@ const TAB_IDS = { type: "array", items: { type: "integer" }, minItems: 1, maxIte
 export const TOOLS: Record<ToolName, ToolDef> = {
   read_page: {
     description:
-      "Read a tab as Markdown with its metadata. Only the current tab (when the user shares it) and tabs the user attached can be read. Omit tab_id for the current tab.",
-    parameters: { type: "object", properties: { tab_id: { type: "integer" } }, additionalProperties: false },
-    input: { object: { tab_id: "number" }, optional: ["tab_id"] },
+      "Read a tab as Markdown with its metadata. Only the current tab (when the user shares it) and tabs the user attached can be read. Omit tab_id for the current tab. Supply query keywords to retrieve relevant passages. Omit query for a broad read.",
+    parameters: { type: "object", properties: { tab_id: { type: "integer" }, query: { type: "string" } }, additionalProperties: false },
+    input: { object: { tab_id: "number", query: "string" }, optional: ["tab_id", "query"] },
     changes: "no",
   },
   search_tabs: {

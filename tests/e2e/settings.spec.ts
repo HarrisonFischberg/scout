@@ -57,8 +57,6 @@ async function openPopup(page: Page, os?: string): Promise<void> {
     (globalThis as unknown as { browser: unknown; __fake: unknown }).browser = stub;
     (globalThis as unknown as { __fake: unknown }).__fake = fake;
   }, os);
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   // No live provider calls. A test can register its own model list after this.
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await page.route("https://api.openai.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));

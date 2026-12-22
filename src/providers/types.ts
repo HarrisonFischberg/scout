@@ -57,7 +57,7 @@ export interface ChatRequest {
   effort?: Effort;
   /** Enable the provider's own server-side web search tool (T019). */
   webSearch?: boolean;
-  /** Max searches per request (Anthropic `max_uses`). Default 3. */
+  /** Search budget per request. OpenAI caps all built-in calls, including page opens. Anthropic defaults to 3. */
   webSearchMaxUses?: number;
   /** Also let the model read pages it found (Anthropic web fetch). */
   webFetch?: boolean;
@@ -79,7 +79,7 @@ export interface Usage {
   /** Every prompt token, cached or not (so budgets and long-prompt pricing see the whole prompt). */
   inputTokens: number;
   outputTokens: number;
-  /** Server-side web searches, billed per search (Anthropic). Absent when none ran. */
+  /** Server-side search actions (excludes page opens and in-page finds). Absent when none ran. */
   webSearches?: number;
   /** Part of `inputTokens` read from the prompt cache. Absent when none. */
   cacheReadTokens?: number;

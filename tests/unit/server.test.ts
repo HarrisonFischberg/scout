@@ -437,3 +437,21 @@ describe("ConversationStore", () => {
     expect(m.text).toBe("One two");
   });
 });
+
+it("rechecks repeated reads and sends unchanged evidence only once", async () => {
+  const call: StreamEvent = { type: "tool_call", id: "t", name: "read_page", input: {} };
+  const provider = scripted([[call], [call], [call], [text("done")]]);
+  const { s } = server(provider);
+  s.start(REQ);
+  let reads = 0;
+  s.subscribe("m1", 0, ({ event }) => {
+    if (event.kind === "tool_request") {
+      s.toolResult("m1", event.request_id, { status: "ok", text: ++reads === 3 ? "Changed price" : "Original price" });
+    }
+  });
+  await collect(s, "m1");
+  const sent = JSON.stringify(provider.seen[3]!.messages);
+  expect(reads).toBe(3);
+  expect(sent.match(/Original price/g)).toHaveLength(1);
+  expect(sent).toContain("Changed price");
+});

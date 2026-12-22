@@ -1,3 +1,5 @@
+import type { ComparisonTab } from "./context/foreground";
+import { sharedPages, highlightPhrase, matchingPhrase } from "./chat/evidence";
 // Popup (S04, redesigned T021–T026): chat-first panel with a Chat / Scout
 // mode switch, saved conversation, and an in-popup Settings view.
 // Part 1: the Scout panel ("scout-panel"). One conversation per tab, a port to
@@ -7,9 +9,10 @@
 // (Stop is the composer's button), and the Permissions screen in Settings.
 import { classifyQuestion, pageWords, type QuestionScope } from "./chat/intent";
 import { COMPARE_QUESTION, EXPLAIN_QUESTION, SUMMARIZE_QUESTION, starterLabel, unfence, type PageContext } from "./chat/prompt";
+import { pageRecovery } from "./panel/page-recovery";
 import { trackReading } from "./chat/reading";
 import { chipSources, markdownStream, renderMarkdown } from "./chat/markdown";
-import { answerText, fillSourceCard, linkHref, savedUrl, siteIcon, siteName, type Source } from "./chat/sources";
+import { answerText, fillSourceCard, linkHref, savedUrl, sourceToggle, siteName, type Source } from "./chat/sources";
 import { ConversationStore, type StoredMessage } from "./chat/store";
 import type { TabInfo } from "./chat/tabs";
 import { formatMoney } from "./coupons/money";
@@ -60,7 +63,7 @@ import { closeWhenHidden } from "./panel/dismiss";
 import { dockComposer } from "./panel/dock";
 import { hintedProvider, KEY_HINT_KEY, parseKeyHint, sameHint, type KeyHint } from "./panel/warm";
 import { isStandalone, openStandalone } from "./panel/standalone";
-import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, LOOKS, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
+import { applyLook, cachedLook, cacheLook, defaultLook, LOOK_KEY, buildLookPicker, pageCache, parseLook, readSharedLook, SHARED_LOOK_ACCOUNT, writeSharedLook, type LookId } from "./panel/look";
 import { EFFORT_LABEL, effortForId, initialModels, MODEL_CACHE_KEY, loadModelList, withModel, type ModelInfo } from "./providers/models";
 import {
   appendHistory,
@@ -418,43 +421,17 @@ async function main(): Promise<void> {
   const firstApple = checkApple();
 
   // ---------- Look (Settings > Look) ----------
-  const lookInputs: HTMLInputElement[] = [];
   function showLook(id: LookId): void {
     applyLook(document, id);
     cacheLook(lookCache, id);
     for (const i of lookInputs) i.checked = i.value === id;
   }
-  for (const look of LOOKS) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "look";
-    input.value = look.id;
-    const sw = document.createElement("span");
-    sw.className = "sw";
-    sw.setAttribute("aria-hidden", "true");
-    for (const c of look.swatch) {
-      const dot = document.createElement("i");
-      dot.style.background = c;
-      sw.appendChild(dot);
-    }
-    const name = document.createElement("span");
-    name.textContent = look.name;
-    const blurb = document.createElement("span");
-    blurb.className = "blurb";
-    blurb.textContent = look.blurb;
-    label.append(input, sw, name, blurb);
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
-      const id = parseLook(input.value, HOME_LOOK);
-      showLook(id);
-      trace("look:" + id);
-      void storage?.set({ [LOOK_KEY]: id }).catch(() => undefined);
-      if (TARGET === "safari") void writeSharedLook(nativeSend, id);
-    });
-    lookInputs.push(input);
-    el("look-list").appendChild(label);
-  }
+  const lookInputs = buildLookPicker(el("look-list"), (id) => {
+    showLook(id);
+    trace("look:" + id);
+    void storage?.set({ [LOOK_KEY]: id }).catch(() => undefined);
+    if (TARGET === "safari") void writeSharedLook(nativeSend, id);
+  });
   showLook(parseLook(document.documentElement.dataset.look, HOME_LOOK));
   if (storage) {
     void prefs
@@ -513,6 +490,7 @@ async function main(): Promise<void> {
   // After a reconnect, every unfinished answer is resubscribed from the last
   // event the panel has, so nothing is shown twice.
   const store = new ConversationStore();
+  let visitingComparison: string | undefined;
   let conv = "";
   let port: PanelPort | null = null;
   if (browser.runtime.connect && tab.id !== undefined) {
@@ -522,7 +500,7 @@ async function main(): Promise<void> {
         connect: (info) => browser.runtime.connect!(info),
         hello: () => envelope("panel.hello", { tabId, ...(tab.windowId !== undefined ? { windowId: tab.windowId } : {}) }),
         onOpen: (post) => {
-          for (const m of store.open()) post("chat.subscribe", { message_id: m.id, after_seq: m.lastSeq });
+          for (const m of store.open()) if (m.id !== visitingComparison) post("chat.subscribe", { message_id: m.id, after_seq: m.lastSeq });
           // Part 3: this tab's task events (action log, state, confirmations).
           post("task.watch", { tab_id: tabId });
         },
@@ -773,49 +751,9 @@ async function main(): Promise<void> {
     }
 
     if (sources.length) {
-      const listId = "sources-" + Math.random().toString(36).slice(2, 10);
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "sources-toggle";
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.setAttribute("aria-controls", listId);
-      const stack = document.createElement("span");
-      stack.className = "site-stack";
-      const seen = new Set<string>();
-      for (const s of sources) {
-        const name = siteName(s.url);
-        if (seen.has(name) || seen.size >= 3) continue;
-        seen.add(name);
-        stack.appendChild(siteIcon(document, s.url));
-      }
-      toggle.append(stack, sources.length === 1 ? "1 source" : sources.length + " sources");
       const list = document.createElement("ol");
-      list.id = listId;
-      list.className = "source-list";
-      list.setAttribute("aria-label", "Sources");
-      list.hidden = true;
-      for (const s of sources) {
-        const li = document.createElement("li");
-        const href = linkHref(s.url);
-        const a = document.createElement(href ? "a" : "span");
-        if (href) {
-          a.setAttribute("href", href);
-          a.setAttribute("target", "_blank");
-          a.setAttribute("rel", "noopener noreferrer");
-        }
-        const site = document.createElement("span");
-        site.className = "source-site";
-        site.textContent = siteName(s.url);
-        const title = document.createElement("span");
-        title.className = "source-title";
-        title.textContent = s.title || s.url;
-        a.append(siteIcon(document, s.url), site, title);
-        li.appendChild(a);
-        list.appendChild(li);
-      }
+      const toggle = sourceToggle(list, sources, siteName);
       toggle.addEventListener("click", () => {
-        list.hidden = !list.hidden;
-        toggle.setAttribute("aria-expanded", String(!list.hidden));
         if (!list.hidden) list.scrollIntoView({ block: "nearest" });
       });
       row.appendChild(toggle);
@@ -897,7 +835,43 @@ async function main(): Promise<void> {
     clearTimeout(cardTimer);
     if (cardFor !== chip) {
       cardFor?.removeAttribute("aria-describedby");
-      fillSourceCard(document, sourceCard, src);
+      const page = sharedPages.get(src);
+      const block = chip.parentElement?.cloneNode(true) as HTMLElement | undefined;
+      block?.querySelectorAll("a.cite").forEach(a => a.remove());
+      const phrase = page && matchingPhrase(block?.textContent ?? "", page.text);
+      fillSourceCard(document, sourceCard, phrase ? { ...src, snippet: "“" + phrase + "”" } : src);
+      if (page && phrase) {
+        const show = document.createElement("button");
+        show.type = "button";
+        show.textContent = "Show on page";
+        show.setAttribute("aria-live", "polite");
+        show.onclick = async () => {
+          if (show.disabled) return;
+          show.disabled = true;
+          show.textContent = "Finding passage…";
+          try {
+            const { tabId, url } = page;
+            const current = tabId === tab.id;
+            // Recheck permissions, site policy and navigation through the regular gate.
+            const ctx = await request<ContextReply>(toWorker, "context.read", {
+              current_tab: tab.id, include_current: current, attached: current ? [] : [tabId],
+              selected: [{ id: tabId, url }],
+            }, { timeoutMs: 15000 });
+            if (ctx.pages[0]?.url !== src.url) throw new Error();
+            const [r] = await browser.scripting.executeScript({ target: { tabId }, func: highlightPhrase, args: [url, phrase] });
+            if (r?.result !== true) throw new Error();
+            if (!current) await browser.tabs.update?.(tabId, { active: true });
+            hideSourceCard();
+            window.close();
+          } catch {
+            show.textContent = "Passage unavailable. Open the source above.";
+          }
+        };
+        sourceCard.append(show);
+      } else if (page) {
+        const kind = sourceCard.querySelector(".cite-kind");
+        if (kind) kind.textContent = "Page you shared · Preview only";
+      }
     }
     cardFor = chip;
     chip.setAttribute("aria-describedby", sourceCard.id);
@@ -944,9 +918,11 @@ async function main(): Promise<void> {
   // Touch has no hover: the first tap shows the card (its title opens the page).
   log.addEventListener("click", (e) => {
     const chip = chipOf(e.target);
-    if (!chip || !matchMedia("(pointer: coarse)").matches || (cardFor === chip && !sourceCard.hidden)) return;
+    if (!chip || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!sharedPages.get(chipSources.get(chip)!) && (!matchMedia("(pointer: coarse)").matches || (cardFor === chip && !sourceCard.hidden))) return;
     e.preventDefault();
     showSourceCard(chip);
+    if (e.detail === 0) sourceCard.querySelector<HTMLElement>("button, a")?.focus();
   });
   // YouTube key points: a time like [4:05] jumps the video in the open tab
   // there; on another page (or if that fails) it opens the video at that time.
@@ -1605,6 +1581,7 @@ async function main(): Promise<void> {
   const CONTINUE_PROMPT = "Continue your previous answer from exactly where it stopped. Do not repeat anything you already wrote.";
 
   interface MessageView {
+    retryComparison?: ComparisonTab[];
     bubble: HTMLElement;
     /** As saved in history: the question, or the original one for a continuation. */
     question: string;
@@ -1776,12 +1753,18 @@ async function main(): Promise<void> {
       } else if (!full) {
         // The way forward is the standout; Copy diagnostics stays as a quiet link (UX plan, peak-end).
         const keyProblem = isKeyProblem(message);
-        err.insertBefore(errorAction(keyProblem ? "Open Settings" : "Try again", () => {
+        const comparison = v.retryComparison;
+        err.insertBefore(errorAction(keyProblem ? "Open Settings" : comparison ? "Visit tabs and compare" : "Try again", () => {
+          if (comparison && (question.value.trim() !== v.question || attached.size !== comparison.length - 1 ||
+              comparison.slice(1).some(t => attached.get(t.id)?.url !== t.url))) {
+            status.textContent = "The draft or tabs changed. Send the new comparison first.";
+            return;
+          }
           if (keyProblem) return void openSettings(true);
           const asked = err.previousElementSibling;
           if (asked?.classList.contains("user")) asked.remove();
           err.remove();
-          void ask(v.question);
+          void ask(v.question, { comparison });
         }), err.querySelector(".diag-copy"));
       }
       status.textContent = "The request failed.";
@@ -2036,15 +2019,30 @@ async function main(): Promise<void> {
     ).catch(() => undefined);
   }
 
+  let readingPage: AbortController | undefined;
+
   interface ContextReply {
     pages: PageContext[];
     shared: SharedTab[];
     read_current: boolean;
   }
 
+  const comparisonFailed = "Comparison stopped. Check that all selected tabs are still open and allow site access, then try again.";
+  function comparisonSources(v: MessageView, selected: ComparisonTab[], pages: PageContext[], shared: MessageView["shared"]) {
+    v.scope = selected.map(t => t.id);
+    v.shared = shared;
+    v.sources = pages.map((page, i) => {
+      const source: Source = { url: page.url, title: page.title, kind: "page", snippet: snippetOf(page.text) };
+      const t = selected[i];
+      if (t) sharedPages.set(source, { tabId: t.id, url: t.url, text: page.text });
+      return source;
+    });
+  }
+
   async function ask(
     text: string,
     opts: {
+      comparison?: ComparisonTab[];
       continueOf?: { bubble: HTMLElement; question: string; partial: string; shared: MessageView["shared"]; sources: Source[]; images?: PastedImage[] };
       /** "Ask Claude" under Apple's answer: the key's model answers the same question in its place. */
       redoOf?: { bubble: HTMLElement; answer: string };
@@ -2082,11 +2080,16 @@ async function main(): Promise<void> {
       granted = await browser.permissions.request({ origins }).catch(() => false);
       if (version !== threadVersion || activeChat || couponRun || task) return;
     }
+    const comparison = opts.comparison;
+    if (comparison && !granted) {
+      status.textContent = "Site access is required to compare these tabs.";
+      return;
+    }
     const isSummary = trimmed === SUMMARIZE_QUESTION || trimmed === VIDEO_SUMMARY_PROMPT || trimmed === INSTAGRAM_SUMMARY_PROMPT;
     // A general question goes without the page (src/chat/intent.ts); the page
     // stays shared with the answer, so read_page can still fetch it.
     // The full-window page is a plain chat with no page or browser (owner, 2026-11-02).
-    const scope: QuestionScope = STANDALONE
+    let scope: QuestionScope = STANDALONE
       ? "chat"
       : cont || redo
         ? (lastScope ?? "page")
@@ -2106,6 +2109,7 @@ async function main(): Promise<void> {
     trace("tabs:extra " + extra.length + (extra.length ? (granted ? " granted" : " declined") : ""));
     const id = newRequestId();
     activeChat = id;
+    if (comparison) visitingComparison = id;
     let bubble: HTMLElement;
     if (cont) bubble = cont.bubble;
     else if (redo) {
@@ -2152,22 +2156,51 @@ async function main(): Promise<void> {
       v.shared = [...cont.shared];
       v.sources = [...cont.sources];
     }
+    else if (comparison) {
+      v.step = "Visiting selected tabs…";
+      renderView(id);
+    }
     else if (!STANDALONE) {
       // Spec 6: the current tab when shared, plus the attached tabs. Nothing else.
-      const ctx = await request<ContextReply>(
+      const readContext = () => request<ContextReply>(
         toWorker,
         "context.read",
         {
           ...(tab.id !== undefined ? { current_tab: tab.id } : {}),
           attached: granted ? extra.map((t) => t.id) : [],
           selected: [
-            ...(comparing && tab.id !== undefined && tab.url ? [{ id: tab.id, url: tab.url }] : []),
+            ...((comparing || !extra.length) && tab.id !== undefined && tab.url ? [{ id: tab.id, url: tab.url }] : []),
             ...(granted ? extra.map(({ id, url }) => ({ id, url })) : []),
           ],
           include_current: scope === "page",
         },
         { timeoutMs: 15_000 },
       ).catch(() => null);
+      const single = scope === "page" && !extra.length && tab.id !== undefined && tab.url && hostOf(tab.url);
+      const controller = single ? new AbortController() : undefined;
+      readingPage = controller;
+      let ctx = await readContext();
+      if (controller) {
+        while (!controller.signal.aborted && ctx?.read_current !== false) {
+          const state = ctx?.shared.find((item) => item.tab_id === tab.id)?.status;
+          if (state === "read" || state === "partial") break;
+          const choice = pageRecovery(bubble, tab.url!, state,
+            (origin) => browser.permissions.request({ origins: [origin] }), controller.signal);
+          followEnd();
+          const decision = await choice;
+          if (decision === "stop") break;
+          if (decision === "general") {
+            // Plain chat has no browser tools, open-page hint or shared tabs.
+            scope = lastScope = "chat";
+            ctx = { pages: [], shared: [], read_current: false };
+            break;
+          }
+          renderView(id);
+          ctx = await readContext();
+        }
+        if (readingPage === controller) readingPage = undefined;
+        if (controller.signal.aborted || v.closed || version !== threadVersion) return;
+      }
       pages = ctx?.pages ?? [];
       // Sizes only, never the pictures (Instagram reader, src/context/instagram.ts).
       const pics = pages.flatMap((p) => p.images ?? []);
@@ -2179,7 +2212,14 @@ async function main(): Promise<void> {
       trace(scope === "general" ? "page:not needed" : readOk(cur?.status) ? "page:read ok" : "page:read failed");
       if (!STANDALONE && scope === "page" && ctx?.read_current !== false && !readOk(cur?.status)) status.textContent = "Could not read this page. Answering without it.";
       v.scope = [...(!STANDALONE && ctx?.read_current !== false && tab.id !== undefined ? [tab.id] : []), ...extra.filter((t) => granted && readOk(shared.find((x) => x.tab_id === t.id)?.status)).map((t) => t.id)];
-      v.sources = pages.map((p) => ({ url: p.url, title: p.title, kind: "page", snippet: snippetOf(p.text) }));
+      const readTabs = shared.filter(t => readOk(t.status));
+      v.sources = pages.map((p, i) => {
+        const source: Source = { url: p.url, title: p.title, kind: "page", snippet: snippetOf(p.text) };
+        const tabId = readTabs[i]?.tab_id;
+        const url = tabId === tab.id ? tab.url : extra.find(t => t.id === tabId)?.url;
+        if (tabId !== undefined && url) sharedPages.set(source, { tabId, url, text: p.text });
+        return source;
+      });
       v.shared = shared.map((t) => ({ title: attached.get(t.tab_id)?.title || t.title, host: t.host, status: t.status }));
       for (const t of extra) if (!shared.some((x) => x.tab_id === t.id)) v.shared.push({ title: t.title, host: hostOf(t.url) ?? "", status: "failed" });
       if (extra.length) trace("tabs:read " + shared.filter((t) => t.tab_id !== tab.id && readOk(t.status)).length + "/" + extra.length);
@@ -2188,10 +2228,23 @@ async function main(): Promise<void> {
       const missed = extra.filter((t) => !readOk(shared.find((x) => x.tab_id === t.id)?.status));
       if (comparing && (!readOk(cur?.status) || missed.length || pages.length < 2)) {
         const names = [...(!readOk(cur?.status) ? ["this page"] : []), ...missed.map((t) => t.title)];
-        store.lose(id, "Comparison paused. Could not read " + (names.join(", ") || "two pages") + ". Check site access or change the selected tabs.");
+        if (granted && browser.tabs.update && tab.id !== undefined && tab.url && readOk(cur?.status) &&
+            missed.length && missed.every(t => shared.find(x => x.tab_id === t.id)?.status !== "blocked")) {
+          v.retryComparison = [
+            { id: tab.id, url: tab.url, visit: false },
+            ...extra.map(t => ({ id: t.id, url: t.url, visit: missed.includes(t) })),
+          ];
+        }
+        store.lose(id, "Comparison paused. Could not read " + (names.join(", ") || "two pages") +
+          (v.retryComparison ? ". Scout can switch to the unread tabs, return here and compare automatically. Reopen Scout here if the panel closes."
+            : ". Check site access or change the selected tabs."));
         finalize(id);
         if (!question.value) {
           question.value = typed;
+          if (images.length) {
+            pending.push(...images);
+            showTray();
+          }
           autosize();
         }
         return;
@@ -2210,10 +2263,11 @@ async function main(): Promise<void> {
     trace("model:start");
     const past = history.map((h) => ({ role: h.role, content: textOf(h.content) }));
     try {
-      await request(
+      const started = await request<{ stopped?: boolean; failed?: boolean; pages?: PageContext[]; shared?: MessageView["shared"] }>(
         toWorker,
         "chat.start",
         {
+          ...(comparison ? { comparison } : {}),
           message_id: id,
           conv,
           ...(privateTab !== undefined ? { private_tab: privateTab } : {}),
@@ -2225,7 +2279,7 @@ async function main(): Promise<void> {
           history: cont ? [...past, { role: "user", content: cont.question }, { role: "assistant", content: cont.partial }] : past,
           pages,
           shared: v.shared,
-          ...(pageSite ? { site: pageSite } : {}),
+          ...(pageSite && scope !== "chat" ? { site: pageSite } : {}),
           scope,
           ...(scope === "general" && !STANDALONE && !cont && tab.url && tab.title ? { open_page: { url: tab.url, title: tab.title } } : {}),
           ...(redo ? { replaces: redo.answer } : {}),
@@ -2234,12 +2288,23 @@ async function main(): Promise<void> {
             ? { display_question: cont.question, answer_prefix: v.prefix, prefix_sources: cont.sources.map((x) => ({ url: x.url, title: x.title ?? "" })) }
             : {}),
         },
-        { timeoutMs: 10_000 },
+        { timeoutMs: comparison ? 60_000 : 10_000 },
       );
+      if (comparison) {
+        if (!started?.pages || !started.shared) {
+          if (started?.stopped) store.stopLocally(id);
+          else store.lose(id, comparisonFailed);
+          finalize(id);
+          return;
+        }
+        comparisonSources(v, comparison, started.pages, started.shared);
+      }
     } catch {
       store.lose(id, "Could not start the answer. Close Scout, open it again, and try again.");
       finalize(id);
       return;
+    } finally {
+      if (visitingComparison === id) visitingComparison = undefined;
     }
     subscribe(id, 0);
     await v.finished;
@@ -2249,13 +2314,15 @@ async function main(): Promise<void> {
   async function resumeActive(): Promise<void> {
     if (!conv || !port) return;
     const version = threadVersion;
-    const got = await request<{ messages: Array<{ message_id: string; question: string; last_seq: number }> }>(toWorker, "chat.active", { conv }, { timeoutMs: 3_000 }).catch(() => null);
+    const got = await request<{ comparisonFailed?: boolean; messages: Array<{ message_id: string; question: string; last_seq: number; comparison?: ComparisonTab[]; pages?: PageContext[]; shared?: MessageView["shared"] }> }>(toWorker, "chat.active", { conv }, { timeoutMs: 3_000 }).catch(() => null);
     if (version !== threadVersion) return;
+    if (got?.comparisonFailed) addMessage("error", comparisonFailed);
     for (const a of got?.messages ?? []) {
       if (views.has(a.message_id) || activeChat) continue;
       addMessage("user", starterLabel(a.question));
       const v = newView(a.message_id, addMessage("assistant", ""), a.question, activeSettings().model);
       if (tab.id !== undefined) v.scope = [tab.id];
+      if (a.comparison && a.pages && a.shared) comparisonSources(v, a.comparison, a.pages, a.shared);
       renderView(a.message_id);
       activeChat = a.message_id;
       setBusy(true);
@@ -3578,6 +3645,13 @@ async function main(): Promise<void> {
     const id = activeChat;
     if (!id) return;
     trace("ui:stop-click chat");
+    if (readingPage) {
+      readingPage.abort();
+      readingPage = undefined;
+      store.stopLocally(id);
+      finalize(id);
+      return;
+    }
     void request(toWorker, "chat.stop", { message_id: id }).catch(() => {
       // The worker is gone: end it here with what arrived.
       store.stopLocally(id);

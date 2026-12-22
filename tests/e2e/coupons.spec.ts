@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Drives the built popup (run `npm run build` first). The mock search returns
 // one page (searched and fetched, with its text) and the model lists 5
@@ -8,10 +8,6 @@ import { withWorker } from "./worker";
 // refused with a message, as real stores do), so the page path (coupon box)
 // is used. No live provider call, no merchant site.
 // Not run in the sandbox (launch-blockers 12).
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
-
 const CODES = ["WELCOME5", "SAVE10", "FREESHIP", "SAVE20", "BOGUS99"];
 const CODES_TURN = sse([
   { type: "message_start", message: { usage: { input_tokens: 15, output_tokens: 1 } } },
@@ -124,8 +120,6 @@ async function openPopup(
   }, opts.pct ?? { SAVE10: 10, SAVE20: 20 });
   // Find coupons runs in the background worker, next to the panel (src/server/coupon-host.ts).
   await withWorker(page);
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("https://api.anthropic.com/**", (r) => {
     asks.push(r.request().postData() ?? "");
     if (opts.status) return r.fulfill({ status: opts.status, contentType: "application/json", body: "{}" });

@@ -46,6 +46,36 @@ export function lookById(id: LookId): Look {
   return LOOKS.find((l) => l.id === id) ?? LOOKS[0];
 }
 
+export function buildLookPicker(list: HTMLElement, select: (id: LookId) => void): HTMLInputElement[] {
+  const document = list.ownerDocument;
+  return LOOKS.map((look) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "look";
+    input.value = look.id;
+    const sw = document.createElement("span");
+    sw.className = "sw";
+    sw.setAttribute("aria-hidden", "true");
+    for (const c of look.swatch) {
+      const dot = document.createElement("i");
+      dot.style.background = c;
+      sw.appendChild(dot);
+    }
+    const name = document.createElement("span");
+    name.textContent = look.name;
+    const blurb = document.createElement("span");
+    blurb.className = "blurb";
+    blurb.textContent = look.blurb;
+    label.append(input, sw, name, blurb);
+    input.addEventListener("change", () => {
+      if (input.checked) select(look.id);
+    });
+    list.appendChild(label);
+    return input;
+  });
+}
+
 /** Sets the look on the page: the html attribute the CSS keys on, and the greeting text. */
 export function applyLook(doc: Document, id: LookId): void {
   doc.documentElement.dataset.look = id;

@@ -81,8 +81,8 @@ export function citationPage(c: unknown): { url: string; title?: string } | null
  * sent back unchanged as the last assistant message; at most this many times.
  */
 export const MAX_RESUMES = 4;
-/** Longest page the fetch tool hands the model (tokens). */
-export const FETCH_MAX_CONTENT_TOKENS = 40_000;
+/** Limit each coupon fetch independently, since one pass can open many pages. */
+export const FETCH_MAX_CONTENT_TOKENS = 8_000;
 
 /** The assistant turn as the API expects it back: no empty text blocks or null fields. */
 function resumable(content: Array<RawBlock | undefined>): RawBlock[] {

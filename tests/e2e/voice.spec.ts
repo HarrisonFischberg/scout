@@ -1,11 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { GOOD_KEY, openPopup } from "./popup";
 
 // Mic button (owner, 2026-10-17): speech to text into the box; Send sends as
 // usual. The browser's recognizer is replaced by a stub the test drives
 // through window hooks, so the same steps run in any engine. Synthetic data only.
-const PAGE = { url: "https://shop.test/a", title: "Test shop", text: "Widget costs $10." };
-const GOOD_KEY = "sk-ant-test-synthetic-GOODKEY-0000";
 
 /** Stub recognizer: __hear(text, final) feeds text, __endListening(error?) ends it. */
 async function stubSpeech(page: Page, opts: { refuse?: boolean; none?: boolean; silent?: boolean } = {}): Promise<void> {
@@ -62,82 +60,6 @@ async function stubSpeech(page: Page, opts: { refuse?: boolean; none?: boolean; 
       g.SpeechRecognition = undefined;
     }
   }, { refuse: opts.refuse === true, none: opts.none === true, silent: opts.silent === true });
-}
-
-function sse(text: string): string {
-  const ev = [
-    { type: "message_start", message: { usage: { input_tokens: 20, output_tokens: 1 } } },
-    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
-    { type: "message_stop" },
-  ];
-  return ev.map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
-
-async function openPopup(page: Page, opts: { keys?: Record<string, string>; data?: Record<string, unknown>; pageData?: typeof PAGE & { favIconUrl?: string } } = {}): Promise<void> {
-  await page.addInitScript(
-    ({ keys, data, pageData }) => {
-      const g = globalThis as unknown as Record<string, unknown>;
-      // Survive reloads inside one test (simulates reopening the popup).
-      const store = (g.sessionStorage as Storage).getItem("__fake");
-      const fake = store ? JSON.parse(store) : { keys, data };
-      const save = () => (g.sessionStorage as Storage).setItem("__fake", JSON.stringify(fake));
-      save();
-      g.__fake = fake;
-      g.browser = {
-        runtime: {
-          sendMessage: async () => ({ ok: true }),
-          sendNativeMessage: async (_app: string, m: { type: string; account: string; value?: string }) => {
-            if (m.type === "keychain.get") return fake.keys[m.account] ? { ok: true, value: fake.keys[m.account] } : { ok: true };
-            if (m.type === "keychain.set") { fake.keys[m.account] = m.value; save(); return { ok: true }; }
-            if (m.type === "keychain.delete") { delete fake.keys[m.account]; save(); return { ok: true }; }
-            return { ok: true };
-          },
-          onMessage: { addListener() {} },
-        },
-        tabs: { query: async () => [{ id: 1, url: pageData.url, title: pageData.title, active: true, favIconUrl: (pageData as { favIconUrl?: string }).favIconUrl }] },
-        permissions: { request: async () => true, getAll: async () => ({ origins: [] }), remove: async () => true },
-        scripting: {
-          // The mic's page fallback runs here as if in the page (src/panel/page-listen.ts).
-          executeScript: async (inj: { func?: (...a: unknown[]) => unknown; args?: unknown[] }) => {
-            if (!inj.func || !/^pageListen/.test(inj.func.name)) return [{ result: pageData }];
-            g.__pageCalls = ((g.__pageCalls as number) ?? 0) + 1;
-            g.__inPage = true;
-            try {
-              return [{ result: inj.func(...(inj.args ?? [])) }];
-            } finally {
-              g.__inPage = false;
-            }
-          },
-        },
-        storage: {
-          local: {
-            get: async (k: string | string[]) => {
-              const list = Array.isArray(k) ? k : [k];
-              return JSON.parse(JSON.stringify(Object.fromEntries(list.filter((x) => x in fake.data).map((x) => [x, fake.data[x]]))));
-            },
-            set: async (items: Record<string, unknown>) => { Object.assign(fake.data, JSON.parse(JSON.stringify(items))); save(); },
-            clear: async () => { fake.data = {}; save(); },
-          },
-        },
-      };
-    },
-    // Sharing with the providers already allowed (consent.spec.ts covers asking).
-    { keys: opts.keys ?? {}, data: { aiConsent: { anthropic: { at: 1, version: 3 }, openai: { at: 1, version: 3 } }, ...(opts.data ?? {}) }, pageData: opts.pageData ?? PAGE },
-  );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
-  await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
-  await page.route("https://api.anthropic.com/v1/models**", (r) =>
-    r.fulfill({ status: r.request().headers()["x-api-key"] === GOOD_KEY ? 200 : 401, body: "{}" }),
-  );
-  await page.route("https://api.anthropic.com/v1/messages", (r) =>
-    r.fulfill({ status: 200, contentType: "text/event-stream", body: sse("The widget costs **$10**.") }),
-  );
-  await withWorker(page);
-  await page.goto("/popup.html");
 }
 
 const foot = (page: Page) => page.locator(".composer-foot");

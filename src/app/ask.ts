@@ -3,9 +3,8 @@
 // general questions do (src/server/engine.ts), without a page or browser tools.
 // Apple's on-device model answers when there is no key, or first when the
 // user turned "Apple first" on; it hands off to Claude when it can't answer.
-import { APPLE_CHAT_WEB_RULE, APPLE_NO_PAGE_PROMPT, appSystemPrompt } from "../chat/prompt";
+import { CHAT_MAX_TOKENS, APPLE_CHAT_WEB_RULE, APPLE_NO_PAGE_PROMPT, appSystemPrompt } from "../chat/prompt";
 import { IMAGES_NEED_KEY, withImages, type PastedImage } from "../chat/images";
-import { CHAT_MAX_TOKENS } from "../chat/session";
 import type { Source } from "../chat/sources";
 import { AppleModelError, appleCouldNotAnswer, appleRepeats, needsFreshFacts, stripSourceMarkers } from "../providers/apple";
 import { ProviderError } from "../providers/errors";

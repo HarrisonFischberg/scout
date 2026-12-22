@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // Scout mode (Part 3, spec 8, 10): the real background worker runs the task
 // (tests/e2e/worker.ts) against a fake tab whose content and overlay handlers
@@ -16,10 +16,6 @@ interface Fake {
   store: Record<string, unknown>;
   /** performance.now() when the page started; `rec[].at` counts from it. */
   t0: number;
-}
-
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
 }
 
 function toolTurn(name: string, input: unknown, text = ""): string {
@@ -175,8 +171,6 @@ async function openPopup(page: Page, script: string[], opts: { data?: Record<str
     { tab: TAB, privateTab: PRIVATE_TAB, data: opts.data ?? {} },
   );
   let calls = 0;
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   await page.route("https://api.anthropic.com/v1/models**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await page.route("https://api.anthropic.com/v1/messages", async (r) => {

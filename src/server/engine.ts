@@ -13,8 +13,7 @@ import { BridgeError } from "../bridge/messages";
 import { pageImagesNote, withImages, type PastedImage } from "../chat/images";
 import { MAX_PAGE_IMAGES } from "../context/instagram";
 import type { QuestionScope } from "../chat/intent";
-import { APPLE_CHAT_WEB_RULE, APPLE_NO_PAGE_PROMPT, APPLE_WEB_RULE, appSystemPrompt, buildMessages, chatSystemPrompt, fenceOpenPage, type PageContext } from "../chat/prompt";
-import { CHAT_MAX_TOKENS } from "../chat/session";
+import { CHAT_MAX_TOKENS, APPLE_CHAT_WEB_RULE, APPLE_NO_PAGE_PROMPT, APPLE_WEB_RULE, appSystemPrompt, buildMessages, chatSystemPrompt, fenceOpenPage, type PageContext } from "../chat/prompt";
 import type { Provider } from "../keychain";
 import { ProviderError } from "../providers/errors";
 import { isVideoText } from "../context/youtube";
@@ -31,6 +30,8 @@ export interface SharedRef {
 }
 
 export interface StartRequest {
+  /** Worker-only live references for a comparison that closes its popup. */
+  comparison?: import("../context/foreground").ComparisonTab[];
   message_id: string;
   conv: string;
   private_tab?: string;
@@ -186,10 +187,11 @@ export class ScoutServer {
   }
 
   /** Answers still running in a conversation, so a reopened panel can resume them. */
-  active(conv: string): Array<{ message_id: string; question: string; last_seq: number }> {
+  active(conv: string) {
     return [...this.runs.values()]
       .filter((r) => r.req.conv === conv && !r.finished)
-      .map((r) => ({ message_id: r.req.message_id, question: r.req.display_question ?? r.req.question, last_seq: r.log.length }));
+      .map((r) => ({ message_id: r.req.message_id, question: r.req.display_question ?? r.req.question, last_seq: r.log.length,
+        ...(r.req.comparison ? { comparison: r.req.comparison, pages: r.req.pages, shared: r.req.shared } : {}) }));
   }
 
   private emit(run: Run, event: ServerEvent): void {
@@ -290,6 +292,10 @@ export class ScoutServer {
         const pasted = req.images ?? [];
         messages[messages.length - 1] = { role: "user", content: withImages(textOf(last.content) + pageImagesNote(sendPics, pasted.length), [...pasted, ...sendPics]) };
       }
+      // Only reuse evidence already present in this answer. Always run the
+      // tool again so permissions and changed page contents are respected.
+      const initial = textOf(messages[messages.length - 1]!.content);
+      const seenReads = new Map<string, string>();
       const maxRounds = this.deps.maxRounds ?? 6;
       for (let round = 0; provider && round < maxRounds && !signal.aborted; round++) {
         // The last round offers no tools, so the model has to answer.
@@ -345,7 +351,19 @@ export class ScoutServer {
         });
         const replies = await Promise.all(calls.map((c, i) => this.requestTool(run, req.message_id + "." + (round + 1) + "." + (i + 1), c)));
         if (signal.aborted) break;
-        messages.push({ role: "user", content: toolResultsTurn(calls, replies) });
+        const compact = replies.map((reply, i) => {
+          const name = calls[i]!.name;
+          if (reply.status !== "ok" || (name !== "read_page" && name !== "search_tabs")) return reply;
+          if (name === "read_page" && reply.text.startsWith("<untrusted_page_content>") && initial.includes(reply.text)) {
+            return { ...reply, text: "Matches the page in the original message." };
+          }
+          const key = name + "\n" + reply.text;
+          const prior = seenReads.get(key);
+          if (prior) return { ...reply, text: "Matches " + prior + " above." };
+          seenReads.set(key, "tool round " + (round + 1) + ", result " + (i + 1));
+          return reply;
+        });
+        messages.push({ role: "user", content: toolResultsTurn(calls, compact) });
       }
     } catch (err) {
       if (!signal.aborted) {

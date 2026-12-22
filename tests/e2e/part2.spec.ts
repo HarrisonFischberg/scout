@@ -26,9 +26,9 @@ interface Calls {
   queriesAll: number;
 }
 
-async function openPopup(page: Page, opts: { data?: Record<string, unknown>; policy?: string[] } = {}): Promise<void> {
+async function openPopup(page: Page, opts: { data?: Record<string, unknown>; policy?: string[]; failures?: number; deny?: boolean } = {}): Promise<void> {
   await page.addInitScript(
-    ({ tabs, pages, data, mock, policy }) => {
+    ({ tabs, pages, data, mock, policy, failures, deny }) => {
       const g = globalThis as unknown as Record<string, unknown>;
       const store: Record<string, unknown> = {
         aiConsent: { anthropic: { at: 1, version: 3 } },
@@ -80,19 +80,18 @@ async function openPopup(page: Page, opts: { data?: Record<string, unknown>; pol
             return "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
           },
         },
-        permissions: { request: async () => true, getAll: async () => ({ origins: [] }), remove: async () => true },
+        permissions: { request: async (p: { origins: string[] }) => { g.__requested = p.origins; return !deny; }, getAll: async () => ({ origins: [] }), remove: async () => true },
         scripting: {
           executeScript: async (inj: { target: { tabId: number } }) => {
             calls.scripts.push(inj.target.tabId);
+            if (failures-- > 0) throw new Error("Site unavailable");
             return [{ result: pages[inj.target.tabId] }];
           },
         },
       };
     },
-    { tabs: TABS, pages: PAGES, data: opts.data ?? {}, mock: MOCK_URL, policy: opts.policy ?? null },
+    { tabs: TABS, pages: PAGES, data: opts.data ?? {}, mock: MOCK_URL, policy: opts.policy ?? null, failures: opts.failures ?? 0, deny: !!opts.deny },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   // Model list lookups go to the real API host: answer without a network call.
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
@@ -180,6 +179,9 @@ test("blocking the current site in Settings stops reading it", async ({ page }) 
   await expect(page.getByRole("list", { name: "Blocked sites" })).toContainText("shop.test");
   await page.getByRole("button", { name: "Back to chat" }).click();
   await ask(page, "What does it cost?");
+  await expect(lastAnswer(page)).toContainText("blocked on this site");
+  await expect(page.getByRole("button", { name: "Grant access" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Answer generally" }).click();
   await expect(lastAnswer(page)).toContainText("sample answer");
   expect((await calls(page)).scripts).toEqual([]);
 });
@@ -190,6 +192,9 @@ test("the organization blocklist is shown and enforced", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Blocked by your organization" })).toContainText("shop.test");
   await page.getByRole("button", { name: "Back to chat" }).click();
   await ask(page, "What does it cost?");
+  await expect(lastAnswer(page)).toContainText("blocked on this site");
+  await expect(page.getByRole("button", { name: "Grant access" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Answer generally" }).click();
   await expect(lastAnswer(page)).toContainText("sample answer");
   expect((await calls(page)).scripts).toEqual([]);
 });
@@ -426,3 +431,47 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+for (const action of ["Retry", "Grant access"] as const) {
+  test("page recovery keeps the original question on " + action, async ({ page }) => {
+    await openPopup(page, { failures: 1 });
+    await ask(page, "What is on this page?");
+    await expect(lastAnswer(page)).toContainText("shop.test");
+    await page.getByLabel("Ask about this page").fill("Next question");
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(lastAnswer(page)).toContainText("sample answer");
+    expect((await calls(page)).scripts).toEqual([1, 1]);
+    await expect(page.locator(".msg.user")).toHaveCount(1);
+    await expect(page.getByLabel("Ask about this page")).toHaveValue("Next question");
+    const requested = await page.evaluate(() => (globalThis as unknown as { __requested?: string[] }).__requested);
+    expect(requested).toEqual(action === "Retry" ? undefined : ["https://shop.test/*"]);
+  });
+}
+
+test("denied permission keeps recovery open and general answer omits the site", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 450 });
+  await openPopup(page, { failures: 2, deny: true });
+  const requests: string[] = [];
+  page.on("request", r => { if (r.url() === MOCK_URL) requests.push(r.postData() ?? ""); });
+  const input = page.getByLabel("Ask about this page");
+  await input.fill("What is on this page?");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "Grant access" }).click();
+  await expect(lastAnswer(page)).toContainText("wasn’t granted");
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "Answer generally" }).click();
+  await expect(lastAnswer(page)).toContainText("sample answer");
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toMatch(/shop\.test|Test shop|read_page|Widget costs/);
+  expect((await calls(page)).scripts).toEqual([1]);
+});
+
+test("Stop cancels a pending page retry", async ({ page }) => {
+  await openPopup(page, { failures: 1 });
+  await ask(page, "What is on this page?");
+  await expect(lastAnswer(page)).toContainText("shop.test");
+  await page.locator("#stop").click();
+  await expect(page.locator(".page-recovery")).toHaveCount(0);
+  await ask(page, "What is on this page?");
+  await expect(lastAnswer(page)).toContainText("sample answer");
+});

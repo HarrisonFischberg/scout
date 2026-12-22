@@ -13,6 +13,8 @@ import type { Page } from "@playwright/test";
 // posts on a port is also logged to sessionStorage "__scoutPortLog" (kept
 // across reloads) as { name, type, payload }.
 export async function withWorker(page: Page): Promise<void> {
+  await page.route("**/popup.html*", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
+  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/background.js", (r) => r.fulfill({ path: "apple/Extension/Resources/background.js", contentType: "text/javascript" }));
   await page.addInitScript(() => {
     type Fn = (...args: never[]) => unknown;
@@ -110,4 +112,19 @@ export async function withWorker(page: Page): Promise<void> {
       document.head.appendChild(s);
     });
   });
+}
+
+export function sse(events: Array<Record<string, unknown>>): string {
+  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
+}
+
+export function sseText(text: string): string {
+  return sse([
+    { type: "message_start", message: { usage: { input_tokens: 20, output_tokens: 1 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+    { type: "message_stop" },
+  ]);
 }

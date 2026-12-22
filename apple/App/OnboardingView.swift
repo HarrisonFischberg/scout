@@ -83,8 +83,7 @@ struct OnboardingView: View {
         // step is finished (and checked) in Safari.
         return progress.current == .key ? "Last step is in Safari" : "About 1 minute left"
         #else
-        let m = progress.minutesLeft
-        return progress.isComplete ? nil : m == 1 ? "About 1 minute left" : "About \(m) minutes left"
+        return progress.isComplete ? nil : "About 1 minute left"
         #endif
     }
 

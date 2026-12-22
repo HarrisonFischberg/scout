@@ -4,6 +4,7 @@
 // through content scripts injected on demand. The background script registers
 // the request handlers and hands each panel port to attachChatPort for
 // streaming answers and task events.
+import { foregroundComparison, type ComparisonTab } from "../context/foreground";
 import { draftWorkflow } from "../workflows/draft";
 import { BridgeError, envelope, PANEL_EVENTS, checkSchema, type Envelope, type MessageSender, type SenderKind } from "../bridge/messages";
 import type { PortLike } from "../bridge/port";
@@ -15,7 +16,7 @@ import { cleanInstagramRead, instagramKind, instagramPageText, MAX_PAGE_IMAGES, 
 import { PAGE_TIMEOUT_MS, readTabs, readTab, type GatherDeps, type TabRef } from "../context/gather";
 import { createKeychain, nativeSend, type Provider } from "../keychain";
 import { blockedBy, hostOf, loadPageAccess, policyReader, savePageAccess, type ScreenshotChoice } from "../permissions/gate";
-import { createProvider, ProviderError, type Effort } from "../providers";
+import { createProvider, ProviderError } from "../providers";
 import { APPLE_MODEL, createApple } from "../providers/apple";
 import { effortForId, loadModelList } from "../providers/models";
 import { gatedFetch, WorkerConsent } from "../settings/consent";
@@ -23,11 +24,11 @@ import { savedUrl } from "../chat/sources";
 import { appendHistory, loadSettings, type StorageArea } from "../settings/settings";
 import { runTool, type ToolDecision, type ToolHostDeps } from "../tools/host";
 import { shrinkScreenshot } from "../tools/image";
-import { MAX_IMAGES, type PastedImage } from "../chat/images";
+import { MAX_IMAGES } from "../chat/images";
 import { ToolLog } from "../tools/log";
 import { offeredTools, type ToolStatus } from "../tools/registry";
 import { DEV_MOCK_KEY, mockServerUrl } from "./dev";
-import { ScoutServer, type SharedRef } from "./engine";
+import { ScoutServer, type StartRequest } from "./engine";
 import { toWire } from "./protocol";
 import { pageOverlay } from "./page-overlay";
 import { TaskHost } from "./task-host";
@@ -294,6 +295,8 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     now: () => Date.now(),
   });
 
+  let visiting: { id: string; stop: AbortController } | undefined;
+  let failedComparison: { conv: string; at: number } | undefined;
   const handlers = {
     "coupons.start": (p: Parameters<CouponHost["start"]>[0]) => couponHost.start(p),
     "coupons.stop": (p: { tab_id: number }) => couponHost.stop(p.tab_id),
@@ -344,32 +347,43 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
         read_current: deps.access.readCurrent,
       };
     },
-    "chat.start": (p: {
-      message_id: string;
-      conv: string;
-      private_tab?: string;
-      provider: Provider;
-      model: string;
-      effort?: Effort;
-      question: string;
-      history: Array<{ role: "user" | "assistant"; content: string }>;
-      pages: Array<{ url: string; title: string; text: string }>;
-      shared?: SharedRef[];
-      display_question?: string;
-      answer_prefix?: string;
-      prefix_sources?: Array<{ url: string; title: string }>;
-      scope?: "page" | "general" | "chat";
-      open_page?: { url: string; title: string };
-      fallback?: { provider: Provider; model: string; effort?: Effort };
-      replaces?: string;
-      images?: PastedImage[];
-    }) => {
-      // At most MAX_IMAGES, as the panel allows.
-      server.start(p.images && p.images.length > MAX_IMAGES ? { ...p, images: p.images.slice(0, MAX_IMAGES) } : p);
-      return { message_id: p.message_id };
+    "chat.start": async (p: StartRequest & { comparison?: ComparisonTab[] }) => {
+      const { comparison, ...req } = p;
+      if (req.images && req.images.length > MAX_IMAGES) req.images = req.images.slice(0, MAX_IMAGES);
+      if (!comparison) {
+        server.start(req);
+        return { message_id: req.message_id };
+      }
+      if (visiting || !browser.tabs.update) return { failed: true };
+      const stop = new AbortController();
+      visiting = { id: req.message_id, stop };
+      failedComparison = undefined;
+      try {
+        const data = await foregroundComparison(comparison, await gatherDeps(),
+          id => browser.tabs.update!(id, { active: true }), stop.signal);
+        if (!data || stop.signal.aborted) throw new Error("Comparison interrupted");
+        server.start({ ...req, ...data, comparison });
+        return { message_id: req.message_id, ...data };
+      } catch {
+        if (!stop.signal.aborted) failedComparison = { conv: req.conv, at: Date.now() };
+        return stop.signal.aborted ? { stopped: true } : { failed: true };
+      } finally {
+        visiting = undefined;
+        if (!stop.signal.aborted && comparison[0] && (await tab(comparison[0].id))?.active && reopensAfterSwitch(await platformOs())) {
+          void options.openPanel?.().catch(() => undefined);
+        }
+      }
     },
-    "chat.stop": (p: { message_id: string }) => ({ stopped: server.stop(p.message_id) }),
+    "chat.stop": (p: { message_id: string }) => {
+      if (visiting?.id !== p.message_id) {
+        return { stopped: server.stop(p.message_id) };
+      }
+      visiting.stop.abort();
+      return { stopped: true };
+    },
     "jobs.stop_all": async () => {
+      visiting?.stop.abort();
+      failedComparison = undefined;
       await Promise.all([server.stopAll(), taskHost.stopAll(), couponHost.stopAll()]);
       await toolLog.forget();
       return { ok: true };
@@ -391,7 +405,11 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
         ...(p.shared_title !== undefined && p.shared_host !== undefined ? { shared: { title: p.shared_title, host: p.shared_host } } : {}),
       }),
     }),
-    "chat.active": (p: { conv: string }) => ({ messages: server.active(p.conv) }),
+    "chat.active": (p: { conv: string }) => {
+      const failed = failedComparison?.conv === p.conv && Date.now() - failedComparison.at < 60_000;
+      if (failed) failedComparison = undefined;
+      return { messages: server.active(p.conv), ...(failed ? { comparisonFailed: true } : {}) };
+    },
     "tool.run": (p: { request_id: string; name: string; input: unknown; tabs: number[]; current_tab?: number; decision?: ToolDecision }) => runTool(p, toolDeps, toolLog),
     "tools.log": async () => ({ entries: (await toolLog.list(Date.now())).slice(0, 50) }),
   };

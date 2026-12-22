@@ -63,8 +63,7 @@ export function extractPage(): RawPage {
 
   const walkChildren = (el: Element | ShadowRoot, depth: number): string => {
     let out = "";
-    for (const child of Array.from(el.childNodes)) {
-      if (truncated) break;
+    for (let child = el.firstChild; child && !truncated; child = child.nextSibling) {
       out += walk(child, depth);
     }
     return out;
@@ -73,7 +72,7 @@ export function extractPage(): RawPage {
   const listItems = (list: Element, depth: number, ordered: boolean): string => {
     let n = 0;
     let out = "";
-    for (const li of Array.from(list.children)) {
+    for (let li = list.firstElementChild; li && !truncated; li = li.nextElementSibling) {
       if (li.tagName !== "LI" || hidden(li)) continue;
       n++;
       const marker = ordered ? n + ". " : "- ";
@@ -86,17 +85,26 @@ export function extractPage(): RawPage {
   };
 
   const table = (t: Element): string => {
-    const rows = Array.from(t.querySelectorAll("tr")).filter((r) => !hidden(r)).slice(0, MAX_TABLE_ROWS);
-    if (!rows.length) return "";
+    // Read the live collection by index so reaching the cap avoids scanning the tail.
+    const rows = t.getElementsByTagName("tr");
+    let visible = 0;
     const lines: string[] = [];
-    rows.forEach((r, i) => {
-      const cells = Array.from(r.children)
-        .filter((c) => (c.tagName === "TD" || c.tagName === "TH") && !hidden(c))
-        .map((c) => inline(c).replace(/\|/g, "\\|"));
-      if (!cells.length) return;
+    for (let i = 0; !truncated && visible < MAX_TABLE_ROWS; i++) {
+      const row = rows.item(i);
+      if (!row) break;
+      if (hidden(row)) continue;
+      visible++;
+      const cells: string[] = [];
+      for (let c = row.firstElementChild; c && !truncated; c = c.nextElementSibling) {
+        if ((c.tagName === "TD" || c.tagName === "TH") && !hidden(c)) {
+          cells.push(inline(c).replace(/\|/g, "\\|"));
+        }
+      }
+      if (!cells.length) continue;
       lines.push("| " + cells.join(" | ") + " |");
-      if (i === 0) lines.push("|" + cells.map(() => " --- ").join("|") + "|");
-    });
+      if (visible === 1) lines.push("|" + cells.map(() => " --- ").join("|") + "|");
+    }
+    if (!visible) return "";
     return "\n\n" + lines.join("\n") + "\n\n";
   };
 

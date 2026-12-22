@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { withWorker } from "./worker";
+import { sse, withWorker } from "./worker";
 
 // App Store Review Guideline 5.1.2(i): Scout asks once per provider
 // before it sends anything to Anthropic or OpenAI. Loads the built popup (run
@@ -11,9 +11,6 @@ const KEY = "sk-ant-test-synthetic-0123456789abcdef";
 const OPENAI_KEY = "sk-test-synthetic-0123456789abcdef";
 const ALLOWED = { at: Date.UTC(2026, 9, 16), version: 3 };
 
-function sse(events: Array<Record<string, unknown>>): string {
-  return events.map((e) => "event: " + String(e.type) + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-}
 const ANSWER = sse([
   { type: "message_start", message: { usage: { input_tokens: 30, output_tokens: 1 } } },
   { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
@@ -72,8 +69,6 @@ async function openPopup(page: Page, opts: { keys?: Record<string, string>; data
     },
     { keys: opts.keys ?? { anthropic: KEY }, data: opts.data ?? {}, pageData: PAGE, failConsentSave: opts.failConsentSave === true },
   );
-  await page.route("**/popup.html", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.html", contentType: "text/html" }));
-  await page.route("**/popup.js", (r) => r.fulfill({ path: "apple/Extension/Resources/popup.js", contentType: "text/javascript" }));
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   await page.route("https://api.anthropic.com/**", async (r) => {
     calls.anthropic.push(r.request().url());

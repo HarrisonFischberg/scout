@@ -64,6 +64,9 @@ const NOT_CODES = new Set([
 ]);
 
 export const MAX_STORE_CODES = 10;
+// Local extraction budget for an open page or a merchant's quiet scan.
+// The initial checkout shortlist and the total attempt limit are separate.
+export const MAX_PAGE_CODES = 25;
 const CONTEXT_CHARS = 90;
 
 export interface StoreCode {

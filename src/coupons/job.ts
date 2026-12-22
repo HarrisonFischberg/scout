@@ -34,7 +34,7 @@ import { confirmAtCheckout, looksLikeCheckout } from "./confirm";
 import { locateForm } from "./locate";
 import { identifyMerchant, sellsLine } from "./merchant";
 import { formatMoney } from "./money";
-import { codesWithContext, MAX_STORE_CODES, type StoreCode } from "./store";
+import { codesWithContext, MAX_PAGE_CODES, MAX_STORE_CODES, type StoreCode } from "./store";
 import { guessCodes } from "./guesses";
 import { readOwnSite } from "./own-site";
 import { countSites, noteRefused, parseRefused, parseSiteStats, rankPending, REFUSED_KEY, SITE_STATS_KEY } from "./priority";
@@ -154,8 +154,8 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
     trace("coupons:merchant " + (merchant.host === merchant.domain ? "store-host" : "other-host") + (linked ? " linked" : "") + (meta?.siteName ? " named" : "") + (sells ? " sells" : ""));
     // Codes this page shows anywhere: the snapshot's text, and the whole page
     // read in the tab (hidden popups, banner slides, image labels; page-codes.ts).
-    const shownRaw = [...codesWithContext(snap.text), ...((await page.pageCodes?.().catch((): StoreCode[] => [])) ?? [])];
-    const shown = shownRaw.filter((c, i) => shownRaw.findIndex((o) => o.code === c.code) === i).slice(0, MAX_STORE_CODES);
+    const shownRaw = [...codesWithContext(snap.text, MAX_PAGE_CODES), ...((await page.pageCodes?.().catch((): StoreCode[] => [])) ?? [])];
+    const shown = shownRaw.filter((c, i) => shownRaw.findIndex((o) => o.code === c.code) === i).slice(0, MAX_PAGE_CODES);
     trace("coupons:page-codes " + shown.length);
     const ac = new AbortController();
     run.signal.addEventListener("abort", () => ac.abort(), { once: true });
@@ -227,9 +227,9 @@ async function runJob(deps: CouponJobDeps, saves: Promise<unknown>[]): Promise<E
       mergeCandidates(
         shown.map((c) => asStore(c, snap.url)),
         (await page.storeCodes().catch((): StoreCode[] => [])).map((c) => asStore(c, storeUrl)),
-      ).slice(0, MAX_STORE_CODES),
+      ),
       merchant,
-    );
+    ).slice(0, MAX_STORE_CODES);
     trace("coupons:store-codes " + onSite.length);
     // Codes that worked on this store before, kept on this device: tried first.
     const storage = deps.storage;

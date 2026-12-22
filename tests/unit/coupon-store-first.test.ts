@@ -90,6 +90,36 @@ describe("reading the store's own site", () => {
     expect(ownSitePages(home, "sproos.co")).toEqual(["https://sproos.co/pages/student-discount", "https://sproos.co/pages/about"]);
   });
 
+  it("keeps late codes from the coupon directory within the quiet page budget", async () => {
+    const base = "https://shop.test/";
+    const directory = base + "shop-coupons";
+    const links = Array.from({ length: 8 }, (_, i) => "/sale/item-" + i);
+    const codes = Array.from({ length: 18 }, (_, i) => "OFFER" + (100 + i));
+    const offers = codes.map(c => "Use code " + c + " for 15% off.").join("\n");
+    const opened: string[] = [];
+    const r = await readOwnSite(site({
+      [base]: snap(base, "Use code OFFER100 for 15% off", [...links, directory]),
+      [directory]: snap(directory, offers),
+    }, opened), "shop.test");
+    expect(opened).toHaveLength(7);
+    expect(opened[1]).toBe(directory);
+    expect(r.codes.map(c => c.code)).toEqual(codes);
+    expect(r.codes[r.codes.length - 1]?.url).toBe(directory);
+  });
+
+  it("retains finished coupon reads when a sibling times out", async () => {
+    const base = "https://shop.test/";
+    const reader = site({
+      [base]: snap(base, "", ["/offers", "/sale"]),
+      [base + "offers"]: snap(base + "offers", "Use code FLASH30 for 30% off."),
+    });
+    const open = reader.open;
+    reader.open = url => url.endsWith("/sale") ? new Promise(() => {}) : open(url);
+    const result = await readOwnSite(reader, "shop.test", { timeoutMs: 20 });
+    expect(result.pages).toBe(2);
+    expect(result.codes.map(c => c.code)).toEqual(["FLASH30"]);
+  });
+
   it("reads codes from the home page and the pages it links to", async () => {
     const r = await readOwnSite(
       site({

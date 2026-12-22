@@ -45,9 +45,6 @@ async function openPopup(page: Page, data: Record<string, unknown> = {}): Promis
       },
     };
   }, data);
-  for (const f of ["popup.html", "popup.js"]) {
-    await page.route(`**/${f}`, (r) => r.fulfill({ path: `apple/Extension/Resources/${f}`, contentType: f.endsWith(".js") ? "text/javascript" : "text/html" }));
-  }
   await page.route("**/icons/**", (r) => r.fulfill({ status: 200, contentType: "image/png", body: "" }));
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await withWorker(page);

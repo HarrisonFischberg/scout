@@ -220,3 +220,22 @@ describe("ToolLog", () => {
     expect(await log.list(2)).toHaveLength(1);
   });
 });
+
+it("supports focused reads and keeps long tab listings bounded", async () => {
+  const h = host({ searchTabs: true }, {
+    allTabs: async () => [{ ...TABS[0]!, title: "Store ".repeat(3000), url: "https://shop.test/" + "a".repeat(5000) }],
+    readTab: async id => ({
+      shared: { tab_id: id, title: "Store", host: "shop.test", status: "read" },
+      page: { url: "https://shop.test", title: "Store", text: "Menu ".repeat(8000) + "Returns within 30 days" },
+    }),
+  });
+  const read = await h.run({ name: "read_page", input: { query: "returns" } });
+  expect(read.text).toContain("Returns within 30 days");
+  expect(read.text.length).toBeLessThan(6200);
+  const miss = await h.run({ name: "read_page", input: { query: "shipping" } });
+  expect(miss.text).toContain("No distinctive keyword matches");
+  expect(miss.text.length).toBeLessThan(500);
+  const tabs = await h.run({ name: "search_tabs", input: { query: "Store" } });
+  expect(tabs.text).toContain("open tab 1: Store");
+  expect(tabs.text.length).toBeLessThan(800);
+});

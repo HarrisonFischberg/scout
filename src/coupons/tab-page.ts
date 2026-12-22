@@ -9,7 +9,7 @@ import type { BrowserTarget, PageBrowser } from "./browser-read";
 import type { CartApi, CartState } from "./finder";
 import type { MerchantMeta } from "./merchant";
 import { quietPages } from "./quiet-read";
-import { MAX_STORE_CODES, type StoreCode } from "./store";
+import { MAX_PAGE_CODES, MAX_STORE_CODES, type StoreCode } from "./store";
 
 /** The coupon finder's view of the current tab . */
 export interface CouponPage {
@@ -99,7 +99,7 @@ export async function tabCouponPage(tabId: number, opts: { aboveSheet?: boolean;
       reload: async () => void (await call({ type: "scout:reload" })),
     },
     storeCodes: async () => storeCodeList(await call({ type: "scout:store-codes" })),
-    pageCodes: async () => storeCodeList(await call({ type: "scout:page-codes" })),
+    pageCodes: async () => storeCodeList(await call({ type: "scout:page-codes" }), MAX_PAGE_CODES),
     meta: async () => {
       const m = (await call({ type: "scout:page-meta" })) as MerchantMeta | null;
       return m && typeof m === "object" ? m : null;
@@ -108,9 +108,9 @@ export async function tabCouponPage(tabId: number, opts: { aboveSheet?: boolean;
 }
 
 /** Codes as the content script returned them (page data), checked for shape. */
-function storeCodeList(codes: unknown): StoreCode[] {
+function storeCodeList(codes: unknown, limit = MAX_STORE_CODES): StoreCode[] {
   return Array.isArray(codes)
-    ? codes.filter((c): c is StoreCode => !!c && typeof (c as StoreCode).code === "string" && typeof (c as StoreCode).context === "string").slice(0, MAX_STORE_CODES)
+    ? codes.filter((c): c is StoreCode => !!c && typeof (c as StoreCode).code === "string" && typeof (c as StoreCode).context === "string").slice(0, limit)
     : [];
 }
 
