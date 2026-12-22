@@ -107,8 +107,6 @@ export function isSensitiveField(node: SnapNode): boolean {
 
 function roleOf(node: SnapNode): string | null {
   const explicit = node.attrs.role;
-  // A tab, menu item or switch built from a button or link is what its role says.
-  if ((node.tag === "a" || node.tag === "button") && explicit && WIDGET_ROLES.test(explicit) && explicit !== "button" && explicit !== "link") return explicit;
   if (node.tag === "a") return node.attrs.href !== undefined ? "link" : node.clickable ? "clickable" : null;
   if (node.tag === "button" || node.tag === "summary") return "button";
   if (node.tag === "select") return "combobox";
@@ -248,7 +246,10 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     }
     if (SKIP_TAGS.has(node.tag) || isHidden(node)) return;
 
-    const role = roleOf(node);
+    let role = roleOf(node);
+    // Scout mode: a tab, menu item or switch built from a button or link is what its role says.
+    const widget = node.attrs.role;
+    if (opts.taskScope && role && (node.tag === "a" || node.tag === "button") && widget && WIDGET_ROLES.test(widget) && widget !== "button" && widget !== "link") role = widget;
     const sensitive = isSensitiveField(node);
     if (role) {
       if (elements.length >= maxEls) {
@@ -330,7 +331,9 @@ export interface DomOptions {
   rich?: boolean;
 }
 
-const NATIVE_CONTROL = "a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable='']";
+const NATIVE_CONTROL = "a[href],button,input,select,textarea,summary,[contenteditable='true'],[contenteditable='']," +
+  "[role='button'],[role='link'],[role='checkbox'],[role='radio'],[role='tab'],[role='menuitem'],[role='menuitemradio'],[role='menuitemcheckbox']," +
+  "[role='option'],[role='switch'],[role='textbox'],[role='combobox'],[role='searchbox'],[role='slider'],[role='spinbutton'],[role='treeitem']";
 const LABELABLE = /^(input|select|textarea)$/;
 
 function shortText(s: string | null | undefined): string {
