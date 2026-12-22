@@ -9,7 +9,7 @@ export interface ModelPrice {
   longPrompt?: { overInputTokens: number; inputPerMTok: number; outputPerMTok: number };
 }
 
-export const PRICE_TABLE_DATE = "2026-10-16";
+export const PRICE_TABLE_DATE = "2026-12-21";
 
 // A model absent from this table has no recorded source, so no estimate is shown.
 // https://platform.claude.com/docs/en/about-claude/pricing ("Model pricing"), fetched 2026-10-16.
@@ -24,6 +24,7 @@ export const PRICES: Record<string, ModelPrice> = {
   "claude-opus-4-7": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-6": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-5": { inputPerMTok: 5, outputPerMTok: 25 },
+  "claude-sonnet-5-6": { inputPerMTok: 2, outputPerMTok: 10 },
   "claude-sonnet-5-5": { inputPerMTok: 2, outputPerMTok: 10 },
   "claude-sonnet-5": { inputPerMTok: 2, outputPerMTok: 10 },
   "claude-sonnet-4-6": { inputPerMTok: 3, outputPerMTok: 15 },

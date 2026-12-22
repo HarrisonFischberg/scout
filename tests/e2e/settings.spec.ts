@@ -60,6 +60,7 @@ async function openPopup(page: Page, os?: string): Promise<void> {
   // No live provider calls. A test can register its own model list after this.
   await page.route("https://api.anthropic.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
   await page.route("https://api.openai.com/**", (r) => r.fulfill({ status: 401, body: "{}" }));
+  await page.route("https://models.dev/api.json", (r) => r.abort());
   await withWorker(page);
   await page.goto("/popup.html");
 }
@@ -253,4 +254,32 @@ test("mobile Scout limit persists and custom rates follow the selected model", a
   await expect(input).toHaveValue("0.75");
   await expect(output).toHaveValue("4");
   expect(await page.locator("#task-rates").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+});
+
+test("new models use public rates and allow a manual override", async ({ page }) => {
+  await openPopup(page);
+  let requests = 0;
+  await page.route("https://models.dev/api.json", route => {
+    requests++;
+    return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: {
+      anthropic: { models: { "claude-next": { id: "claude-next", cost: { input: 3, output: 12 } } } },
+    } });
+  });
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Model", { exact: true }).selectOption({ label: "Other model ID…" });
+  await page.getByLabel("Model ID").fill("claude-next");
+  await page.getByLabel("Model ID").blur();
+  const help = page.locator("#task-price-help");
+  await expect(help).toContainText("$3 input, $12 output");
+  const input = page.getByLabel("Input (USD)");
+  const output = page.getByLabel("Output (USD)");
+  await input.fill("2");
+  await output.fill("9");
+  await output.blur();
+  await expect(help).toContainText("Using your prices");
+  await input.clear();
+  await output.clear();
+  await output.blur();
+  await expect(help).toContainText("$3 input, $12 output");
+  expect(requests).toBe(1);
 });
