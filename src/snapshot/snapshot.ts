@@ -123,7 +123,9 @@ function roleOf(node: SnapNode): string | null {
   return node.clickable ? "clickable" : null;
 }
 
-const WIDGET_ROLES = /^(button|link|checkbox|radio|tab|menuitem|menuitemradio|menuitemcheckbox|option|switch|textbox|combobox|searchbox|slider|spinbutton|treeitem)$/;
+const WIDGET_ROLES = /^(button|link|checkbox|radio|tab|menuitem|menuitemradio|menuitemcheckbox|option|switch|textbox|combobox)$/;
+/** More widget roles, listed in Scout mode only so coupon snapshots keep their refs. */
+const TASK_ROLES = /^(searchbox|slider|spinbutton|treeitem)$/;
 
 function hasControl(node: SnapNode): boolean {
   return node.children.some((c) => c.tag !== "#text" && (roleOf(c) !== null || hasControl(c)));
@@ -250,6 +252,7 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
     // Scout mode: a tab, menu item or switch built from a button or link is what its role says.
     const widget = node.attrs.role;
     if (opts.taskScope && role && (node.tag === "a" || node.tag === "button") && widget && WIDGET_ROLES.test(widget) && widget !== "button" && widget !== "link") role = widget;
+    if (opts.taskScope && !role && widget && TASK_ROLES.test(widget)) role = widget;
     const sensitive = isSensitiveField(node);
     if (role) {
       if (elements.length >= maxEls) {
@@ -341,12 +344,20 @@ function shortText(s: string | null | undefined): string {
   return t.length > 0 && t.length <= 80 ? t : "";
 }
 
+/** Rendered, and not code or styling. */
+function shown(el: Element): boolean {
+  return !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && el.getClientRects().length > 0;
+}
+
 /** The label a person would read for this field: aria-labelledby, then the label wrapped around it. */
 function domLabel(el: Element): string {
   const ids = el.getAttribute("aria-labelledby");
   if (ids) {
     const root = el.getRootNode() as Document | ShadowRoot;
-    const text = ids.split(/\s+/).map((id) => (id ? root.getElementById?.(id)?.textContent ?? "" : "")).join(" ");
+    const text = ids.split(/\s+/).map((id) => {
+      const named = id ? root.getElementById?.(id) : null;
+      return named && shown(named) ? named.textContent ?? "" : "";
+    }).join(" ");
     if (shortText(text)) return shortText(text);
   }
   if (!LABELABLE.test(el.tagName.toLowerCase())) return "";
@@ -367,6 +378,8 @@ function domHint(el: Element): string {
   let at: Element | null = el;
   for (let depth = 0; at && depth < 3; depth++, at = at.parentElement) {
     for (let prev = at.previousSibling; prev; prev = prev.previousSibling) {
+      // Only words a person can see next to the field.
+      if (prev.nodeType === 8 || (prev.nodeType === 1 && !shown(prev as Element))) continue;
       if (prev.nodeType === 1 && (prev as Element).querySelector?.("input,select,textarea,button")) return "";
       if (prev.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test((prev as Element).tagName)) return "";
       const text = shortText(prev.textContent);
@@ -416,7 +429,9 @@ export function fromElement(el: Element, map?: Map<SnapNode, Element>, opts: Dom
       }
     } else if (tag !== "html" && tag !== "body" && !el.matches(NATIVE_CONTROL) && !el.isContentEditable
         && (attrs.onclick !== undefined || (attrs.tabindex !== undefined && Number(attrs.tabindex) >= 0) || (cursor === "pointer" && parentCursor !== "pointer"))
-        && el.getClientRects().length > 0 && !el.querySelector(NATIVE_CONTROL + ",label") && !el.closest("a[href],button,label")) {
+        && el.getClientRects().length > 0 && !el.querySelector(NATIVE_CONTROL + ",label") && !el.closest("a[href],button,label")
+        // A control's words fit in its name. A focusable article or scrolling region is page text, and stays text.
+        && (el.textContent ?? "").replace(/\s+/g, " ").trim().length <= MAX_NAME) {
       node.clickable = true;
     }
   }

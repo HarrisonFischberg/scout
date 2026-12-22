@@ -56,8 +56,8 @@ export interface TaskPage {
   back?(): boolean;
   /** Appends `text` to the target (or the focused element). False when it accepts no text. */
   type(target: Target | undefined, text: string): boolean;
-  /** Clears the field, then sets `value`. A string says why the field did not take it. */
-  fill(target: Target, value: string): boolean | string;
+  /** Clears the field, then sets `value`. A string says why the field did not take it; `chose` names the option a dropdown ended on. */
+  fill(target: Target, value: string): boolean | string | { chose: string };
   key(target: Target | undefined, key: string, modifiers: readonly string[]): boolean;
   /** A string is a note for the model ("already at the bottom"); the scroll still counts as done. */
   scroll(direction: ScrollDirection, amount: number | undefined, target: Target | undefined): boolean | string;
@@ -109,6 +109,7 @@ export function performTaskAction(page: TaskPage, action: TaskAction): TaskActio
         if (el.readonly) return fail(name, "not_typeable", "That field is read-only.");
         if (el.type === "file") return fail(name, "skipped", NO_FILES);
         const filled = page.fill(action.target, action.value);
+        if (typeof filled === "object") return { ok: true, action: name, message: "Selected " + JSON.stringify(filled.chose.slice(0, 120)) + " in " + targetLabel(action.target) + "." };
         if (filled !== true) return fail(name, "not_typeable", typeof filled === "string" ? filled : "That element is not a field.");
         return { ok: true, action: name, message: "Filled " + targetLabel(action.target) + " with " + action.value.length + " characters." };
       }

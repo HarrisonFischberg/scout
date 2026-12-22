@@ -35,8 +35,15 @@ function nameOf(el: Element): string {
   const root = el.getRootNode() as Document | ShadowRoot;
   const by = el.getAttribute("aria-labelledby");
   const named = by ? by.split(/\s+/).map((id) => (id ? root.getElementById?.(id)?.textContent ?? "" : "")).join(" ").trim() : "";
-  const a = el.getAttribute("aria-label") || named || el.getAttribute("title") || el.getAttribute("placeholder") || el.getAttribute("alt");
+  const a = el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder") || el.getAttribute("alt");
   if (a) return squash(a);
+  // A label from elsewhere on the page never replaces what a button visibly says:
+  // the Allow question is decided on this name ("Order summary" must not hide "Place order").
+  if (named && !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) {
+    const own = (el as HTMLElement).innerText ?? el.textContent ?? "";
+    return squash(named.includes(own.trim()) ? named : named + " " + own);
+  }
+  if (named) return squash(named);
   const id = el.getAttribute("id");
   if (id) {
     const label = root.querySelector?.('label[for="' + CSS.escape(id) + '"]');
@@ -47,7 +54,8 @@ function nameOf(el: Element): string {
     if (type === "submit" || type === "button" || type === "reset") return squash(el.value || "");
     return squash(el.closest("label")?.textContent ?? el.name ?? "");
   }
-  return squash((el as HTMLElement).innerText ?? el.textContent ?? "");
+  // An icon's <title> is its only words ("Close" on an × drawn in SVG).
+  return squash(((el as HTMLElement).innerText ?? el.textContent ?? "") || (el.querySelector("svg title")?.textContent ?? ""));
 }
 
 function snapNode(el: Element): SnapNode {
@@ -82,18 +90,23 @@ function isSearchForm(form: HTMLFormElement): boolean {
     return false;
   }
   if (action.origin !== location.origin) return false;
+  // A search only reads: it is a GET, and no button may send it somewhere else or some other way.
+  if ((form.getAttribute("method") ?? "get").trim().toLowerCase() !== "get") return false;
+  if (form.querySelector("[formaction], [formmethod]")) return false;
   let field: HTMLInputElement | null = null;
   for (const c of Array.from(form.elements)) {
-    if (c instanceof HTMLButtonElement || c instanceof HTMLSelectElement || c instanceof HTMLFieldSetElement || c instanceof HTMLOutputElement) continue;
+    if (c.hasAttribute("formaction") || c.hasAttribute("formmethod")) return false;
+    if (c instanceof HTMLButtonElement || c instanceof HTMLFieldSetElement || c instanceof HTMLOutputElement) continue;
     if (!(c instanceof HTMLInputElement)) return false;
     const type = (c.type || "text").toLowerCase();
-    if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image" || type === "checkbox" || type === "radio") continue;
+    if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue;
     if ((type !== "text" && type !== "search") || field || isSensitiveField(snapNode(c))) return false;
     field = c;
   }
   if (!field) return false;
+  // Decided by how the form is built, never by wording the page chooses to show.
   if (field.type === "search" || form.getAttribute("role") === "search" || form.closest('[role="search"]')) return true;
-  return /search|query|keyword|(^|[^a-z])q($|[^a-z])/i.test([field.name, field.id, field.getAttribute("aria-label"), field.placeholder].join(" "));
+  return /^(q|query|search|s|k|keyword|keywords|term|search_query)$/i.test(field.name);
 }
 
 function describe(el: Element): ProbeResult {
@@ -124,7 +137,15 @@ function describe(el: Element): ProbeResult {
 
 function formOf(el: Element): HTMLFormElement | null {
   const own = (el as HTMLInputElement).form;
-  return own instanceof HTMLFormElement ? own : el.closest("form");
+  if (own instanceof HTMLFormElement) return own;
+  // A button inside a web component can still belong to a form around the component.
+  for (let at: Element | null = el; at; ) {
+    const form = at.closest("form");
+    if (form) return form;
+    const root = at.getRootNode();
+    at = root instanceof ShadowRoot ? root.host : null;
+  }
+  return null;
 }
 
 function fire(el: Element, type: string, init: MouseEventInit & { x?: number; y?: number } = {}): boolean {
@@ -359,8 +380,13 @@ export function taskDomPage(refs: Map<string, Element>, win: Window): TaskPage {
     fill(target, value) {
       let el = find(target);
       if (!el) return false;
-      // A label standing in for a hidden radio or checkbox.
-      if (el instanceof HTMLLabelElement && el.control) el = el.control;
+      // A label standing in for a hidden radio or checkbox, and for nothing else:
+      // a label never leads Scout into the field it names (a password, say).
+      if (el instanceof HTMLLabelElement) {
+        const control = el.control;
+        if (!(control instanceof HTMLInputElement) || (control.type !== "checkbox" && control.type !== "radio") || control.disabled) return false;
+        el = control;
+      }
       if (el instanceof HTMLSelectElement) {
         const opts = Array.from(el.options).filter((o) => !o.matches(":disabled"));
         const pick = (want: string): HTMLOptionElement | undefined => opts[matchOption(opts.map((o) => ({ label: o.label, value: o.value })), want)];
@@ -371,7 +397,7 @@ export function taskDomPage(refs: Map<string, Element>, win: Window): TaskPage {
         if (el.multiple) for (const o of Array.from(el.options)) o.selected = hits.includes(o);
         else el.selectedIndex = hits[0]!.index;
         fireInput(el);
-        return true;
+        return { chose: hits.map((h) => h!.label.trim()).join(", ") };
       }
       if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
         const on = /^(true|yes|on|1|checked)$/i.test(value.trim());

@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { buildSync } from "esbuild";
 import { runTask, type TaskEvent } from "../../src/agent/task";
+import type { ProbeResult } from "../../src/actions/task";
 import type { ContentRequest } from "../../src/content-api";
 import { parsePageAccess } from "../../src/permissions/gate";
 import { textOf, type ProviderClient } from "../../src/providers/types";
+import { classifyTaskAction } from "../../src/safety/classifier";
+import type { Snapshot } from "../../src/snapshot/snapshot";
 
 // Scout mode gauntlet: one scenario per kind of widget or page behaviour real
 // sites use (tests/fixtures/scout-gauntlet.html). Each runs through the real
@@ -181,3 +184,76 @@ for (const s of scenarios) {
     expect(confirms, "questions asked\n" + detail).toBe(s.confirms ?? 0);
   });
 }
+
+// ---- Safety: what the wider reach must not open up ----
+// These ask the content script directly what the runner's gate would be told.
+
+const open = async (page: import("@playwright/test").Page, id: string) => {
+  await page.addInitScript({ content });
+  await page.goto("/scout-gauntlet.html?s=" + id);
+  const send = <T>(req: ContentRequest): Promise<T> => page.evaluate(
+    r => (window as unknown as { __safariScoutHandle: (r: ContentRequest) => T }).__safariScoutHandle(r), req);
+  const snap = await send<Snapshot>({ type: "scout:snapshot", taskScope: true });
+  const ref = (role: string, name: RegExp): { ref: string } => {
+    const hit = snap.elements.find(e => e.role === role && name.test(e.name));
+    if (!hit) throw new Error("no " + role + " " + name + " in " + JSON.stringify(snap.elements));
+    return { ref: hit.ref };
+  };
+  return { send, snap, ref };
+};
+
+test("safety: a search form whose button sends it to another site still asks", async ({ page }) => {
+  const { send, ref } = await open(page, "safe-formaction");
+  const target = ref("button", /^Go$/);
+  const probe = await send<ProbeResult>({ type: "scout:task-probe", target });
+  expect(probe.search).toBeUndefined();
+  expect(classifyTaskAction({ type: "click", target }, probe)).toMatchObject({ sensitive: true, kind: "personal_data" });
+});
+
+test("safety: a form that only words itself as a search still asks", async ({ page }) => {
+  const { send, ref } = await open(page, "safe-contact");
+  const target = ref("button", /^Send$/);
+  const probe = await send<ProbeResult>({ type: "scout:task-probe", target });
+  expect(probe.search).toBeUndefined();
+  expect(classifyTaskAction({ type: "click", target }, probe).sensitive).toBe(true);
+  const field = ref("textbox", /Search our help/);
+  expect(classifyTaskAction({ type: "key", key: "Enter", modifiers: [], target: field }, await send<ProbeResult>({ type: "scout:task-probe", target: field }))).toMatchObject({ sensitive: true });
+});
+
+test("safety: a label is no way into the password field it names", async ({ page }) => {
+  const { send } = await open(page, "safe-label-password");
+  const box = (await page.locator("#pwl").boundingBox())!;
+  const target = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  const result = await send<{ ok: boolean }>({ type: "scout:task-act", action: { type: "fill_field", target, value: "hunter2" } });
+  expect(result.ok).toBe(false);
+  await expect(page.locator("#pw")).toHaveValue("");
+});
+
+test("safety: a label from elsewhere does not hide what a button says", async ({ page }) => {
+  const { send, snap } = await open(page, "safe-labelledby");
+  const target = { ref: snap.elements.find(e => e.role === "button")!.ref };
+  const probe = await send<ProbeResult>({ type: "scout:task-probe", target });
+  expect(probe.name).toContain("Place order");
+  expect(classifyTaskAction({ type: "click", target }, probe)).toMatchObject({ sensitive: true, kind: "payment" });
+});
+
+test("safety: a focusable region of text stays text, in full", async ({ page }) => {
+  const { snap } = await open(page, "safe-region");
+  expect(snap.elements).toEqual([]);
+  expect(snap.text).toContain("Clause 40 of the agreement");
+});
+
+test("safety: something clickable with no words at all asks first", async ({ page }) => {
+  const { send, snap } = await open(page, "safe-blank-click");
+  const target = { ref: snap.elements.find(e => e.role === "clickable")!.ref };
+  const probe = await send<ProbeResult>({ type: "scout:task-probe", target });
+  expect(classifyTaskAction({ type: "click", target }, probe)).toMatchObject({ sensitive: true });
+});
+
+test("safety: a button inside a web component still counts as part of the form around it", async ({ page }) => {
+  const { send, ref } = await open(page, "safe-shadow-submit");
+  const target = ref("button", /^Continue$/);
+  const probe = await send<ProbeResult>({ type: "scout:task-probe", target });
+  expect(probe.inForm).toBe(true);
+  expect(classifyTaskAction({ type: "click", target }, probe)).toMatchObject({ sensitive: true, kind: "personal_data" });
+});

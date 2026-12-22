@@ -79,19 +79,22 @@ export function fieldValue(type: string, raw: string): FieldValue {
     }
     case "number":
     case "range": {
-      const n = text.replace(/[,\s$€£¥%]/g, "");
-      return n !== "" && Number.isFinite(Number(n)) ? { ok: true, value: n } : { ok: false, message: "This field takes a number only, for example 1200." };
+      // "1,200" is twelve hundred; "12,50" could be either, so it is not guessed.
+      const bare = text.replace(/[\s$€£¥%]/g, "");
+      const n = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(bare) ? bare.replace(/,/g, "") : bare;
+      return n !== "" && !n.includes(",") && Number.isFinite(Number(n)) ? { ok: true, value: n } : { ok: false, message: "This field takes a number only, for example 1200." };
     }
     default:
       return pass;
   }
 }
 
+const WORD_CHAR = /[\p{L}\p{N}-]/u;
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * Which option a person means by `want`: its exact label or value first, then
- * the one option whose label contains it or is contained in it ("California"
+ * the one option whose label contains it as whole words or is contained in it ("California"
  * for "CA - California"). -1 when none or several fit: Scout does not guess.
  */
 export function matchOption(options: ReadonlyArray<{ label: string; value: string }>, want: string): number {
@@ -104,9 +107,18 @@ export function matchOption(options: ReadonlyArray<{ label: string; value: strin
   if (i >= 0) return i;
   i = options.findIndex((o) => norm(o.value) === w);
   if (i >= 0) return i;
+  // Whole words only: "Men" is not "Women", and "Small" is not "X-Small".
+  const within = (hay: string, needle: string): boolean => {
+    for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
+      const before = hay[at - 1] ?? " ";
+      const after = hay[at + needle.length] ?? " ";
+      if (!WORD_CHAR.test(before) && !WORD_CHAR.test(after)) return true;
+    }
+    return false;
+  };
   const tiers: Array<(label: string) => boolean> = [
-    (l) => l.includes(w),
-    (l) => l.length >= 3 && w.includes(l),
+    (l) => within(l, w),
+    (l) => l.length >= 3 && within(w, l),
   ];
   for (const fits of tiers) {
     const hits = labels.flatMap((l, k) => (l && fits(l) ? [k] : []));

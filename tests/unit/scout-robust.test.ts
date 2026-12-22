@@ -47,6 +47,9 @@ describe("field values", () => {
     expect(fieldValue("range", "75%")).toEqual({ ok: true, value: "75" });
     expect(fieldValue("date", "next Friday")).toMatchObject({ ok: false, message: expect.stringContaining("YYYY-MM-DD") });
     expect(fieldValue("number", "a lot")).toMatchObject({ ok: false });
+    // A comma that is not a thousands separator could mean either; never guess an amount.
+    expect(fieldValue("number", "12,50")).toMatchObject({ ok: false });
+    expect(fieldValue("number", "1,234,567.5")).toEqual({ ok: true, value: "1234567.5" });
     // Plain text is never touched, and clearing a field always works.
     expect(fieldValue("text", " 12/25/2026 ")).toEqual({ ok: true, value: " 12/25/2026 " });
     expect(fieldValue("date", "")).toEqual({ ok: true, value: "" });
@@ -66,6 +69,9 @@ describe("dropdown options", () => {
     expect(matchOption(states, "New")).toBe(-1);
     expect(matchOption(states, "Texas")).toBe(-1);
     expect(matchOption([{ label: "Small", value: "s" }, { label: "X-Small", value: "xs" }], "Small")).toBe(0);
+    // Part of a word is not a match: no "Men" for "Women", no "X-Small" for "Small".
+    expect(matchOption([{ label: "Men", value: "m" }, { label: "Kids", value: "k" }], "Women")).toBe(-1);
+    expect(matchOption([{ label: "X-Small", value: "xs" }, { label: "Large", value: "l" }], "Small")).toBe(-1);
   });
   it("tells the model what it could have chosen", () => {
     const help = optionHelp(states, "York City");
@@ -111,6 +117,12 @@ describe("what Scout mode sees", () => {
       node("button", { role: "presentation" }, [text("Plain")]),
     ]));
     expect(s.elements.map((e) => e.role)).toEqual(["tab", "menuitem", "link", "button"]);
+  });
+
+  it("keeps the extra widget roles out of coupon snapshots, whose refs must not shift", () => {
+    const root = node("div", {}, [node("div", { role: "slider", "aria-label": "Max price" }), node("button", { role: "tab" }, [text("Apply")])]);
+    expect(snap(root).elements.map((e) => e.role)).toEqual(["slider", "tab"]);
+    expect(buildSnapshot(root, { url: "https://shop.test/", title: "Shop", couponScope: true }).elements.map((e) => e.role)).toEqual(["button"]);
   });
 
   it("tells the model a field is required, invalid, or of a type with its own format", () => {
@@ -160,6 +172,7 @@ describe("hover, back and files", () => {
 
   it("passes on why a field refused a value, and that a scroll moved nothing", () => {
     expect(performTaskAction(page({ fill: () => "This is a date field." }), { type: "fill_field", target: { ref: "e1" }, value: "soon" })).toMatchObject({ ok: false, error: "not_typeable", message: "This is a date field." });
+    expect(performTaskAction(page({ fill: () => ({ chose: "CA - California" }) }), { type: "fill_field", target: { ref: "e1" }, value: "California" })).toEqual({ ok: true, action: "fill_field", message: 'Selected "CA - California" in e1.' });
     expect(performTaskAction(page({ fill: () => false }), { type: "fill_field", target: { ref: "e1" }, value: "x" })).toMatchObject({ ok: false, message: "That element is not a field." });
     expect(performTaskAction(page({ scroll: () => "Nothing moved." }), { type: "scroll", direction: "down" })).toEqual({ ok: true, action: "scroll", message: "Nothing moved." });
     expect(performTaskAction(page(), { type: "scroll", direction: "down" })).toMatchObject({ ok: true, message: "Scrolled down." });
@@ -177,6 +190,13 @@ describe("the site's own search box", () => {
     expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, button)).toMatchObject({ sensitive: true, kind: "personal_data" });
     expect(classifyTaskAction({ type: "key", key: "Enter", modifiers: [] }, field)).toMatchObject({ sensitive: true, kind: "personal_data" });
     expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { ...button, name: "Place order", search: true })).toMatchObject({ sensitive: true, kind: "payment" });
+  });
+  it("asks about things a page only made clickable when they submit a form or say nothing", () => {
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "Submit", role: "generic", tag: "div", inForm: true })).toMatchObject({ sensitive: true, kind: "personal_data" });
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "", role: "generic", tag: "div" })).toMatchObject({ sensitive: true });
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "Blue shirt", role: "generic", tag: "div" })).toEqual({ sensitive: false });
+    // An unlabeled real button by ref is as it was.
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "", role: "button", tag: "button" })).toEqual({ sensitive: false });
   });
 });
 
@@ -206,6 +226,8 @@ describe("back and settling in the runner", () => {
       },
       access: async () => parsePageAccess({}), admin: async () => [], saveAlwaysAllow: async () => {}, confirm: async () => "deny",
       onEvent: () => {}, log: async () => {}, setIcon: async () => {},
+      // Long limits pass at once, so a page that never answers is tested without waiting.
+      setTimer: (fn, ms) => setTimeout(fn, ms >= 1000 ? 5 : ms),
     };
     return runTask(deps).then((result) => ({ result, acts, views }));
   }
@@ -231,6 +253,22 @@ describe("back and settling in the runner", () => {
   });
   const acts2: string[] = [];
 
+  it("stops, reading nothing, when Back lands on a page from before the task", async () => {
+    // The page rewrote its own address (a filter), so the browser's Back leaves the task's pages.
+    let url = "https://shop.test/list";
+    const acts3: string[] = [];
+    const { result, views } = await run(
+      [[act([{ type: "click", target: { ref: "e1" } }])], [act([{ type: "back" }])], [finish]],
+      () => url,
+      { act: async (a) => { acts3.push(a.type); url = a.type === "back" ? "https://mail.test/inbox" : "https://shop.test/list?sort=low"; return { ok: true, action: a.type, message: "ok" }; } },
+    );
+    expect(acts3).toEqual(["click", "back"]);
+    expect(result.status).toBe("blocked");
+    expect(result.summary).toContain("Going back left the pages");
+    expect(views).toHaveLength(2);
+    expect(views.join("\n")).not.toContain("mail.test");
+  });
+
   it("waits for the page to settle after acting, never for long, and not after only waiting", async () => {
     let settles = 0;
     const settle = async (): Promise<void> => { settles++; };
@@ -240,6 +278,8 @@ describe("back and settling in the runner", () => {
     const started = Date.now();
     const { result } = await run([[act([{ type: "click", target: { ref: "e1" } }])], [finish]], () => "https://shop.test/list", { settle: () => Promise.reject(new Error("gone")) });
     expect(result.status).toBe("done");
+    const hung = await run([[act([{ type: "click", target: { ref: "e1" } }])], [finish]], () => "https://shop.test/list", { settle: () => new Promise(() => {}) });
+    expect(hung.result.status).toBe("done");
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });

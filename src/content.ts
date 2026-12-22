@@ -110,7 +110,7 @@ if (!g[FLAG]) {
   // Scout mode reads the page after acting on it. A page that is still
   // redrawing (a filter reloading its list, a menu animating in) would be read
   // half-done, so wait until it has been quiet for a moment, within a limit.
-  const settled = (quietMs = 200, maxMs = 2000, busyMaxMs = 4000): Promise<boolean> =>
+  const settled = (quietMs = 200, maxMs = 2000, busyMaxMs = 3000): Promise<boolean> =>
     new Promise((resolve) => {
       const started = Date.now();
       let last = started;

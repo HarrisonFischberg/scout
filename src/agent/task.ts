@@ -103,7 +103,7 @@ export const SETTLE_MS = 300;
 /** The click marker shows this long before the click lands (spec 9). */
 export const MARKER_LEAD_MS = 150;
 /** The longest Scout waits for a page to stop changing after a batch before reading it anyway. */
-export const SETTLE_LIMIT_MS = 5_000;
+export const SETTLE_LIMIT_MS = 3_500;
 /** How long Scout waits for the user to finish a human check (CAPTCHA) in the page. */
 export const HUMAN_CHECK_WAIT_MS = 5 * 60_000;
 /** How often the page is read again while Scout waits for that check. */
@@ -289,9 +289,10 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
   let visits: ReturnType<typeof planVisits> = null;
   let actionsTaken = 0;
   let memory = "";
-  /** Pages this task has moved forward through, so back never leaves what the task itself opened. */
-  let depth = 0;
-  let wentBack = false;
+  /** Addresses this task has been on, in order, so back never leaves what the task itself opened. */
+  const pages: string[] = [];
+  /** Where a back that is still under way should land. */
+  let pendingBack: string | null = null;
 
   // Races a page call against the timeout and Stop: Safari can leave a
   // content-script call unanswered, so nothing here may wait forever.
@@ -453,11 +454,18 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
     if (lastSnap && lastSnap.url !== snap.url && !blockedBy(snap.url, access, admin)) {
       await overlay({ type: "show", state: "running" });
     }
-    if (lastSnap && !sameAddress(lastSnap.url, snap.url)) {
-      if (wentBack) depth = Math.max(0, depth - 1);
-      else depth++;
+    if (!pages.length) pages.push(snap.url);
+    else if (!sameAddress(pages[pages.length - 1]!, snap.url)) {
+      if (pendingBack !== null && sameAddress(snap.url, pendingBack)) pages.pop();
+      else if (pendingBack !== null && classifyNavigation(snap.url, knownSites, "").sensitive) {
+        // The tab's history is the browser's, not the task's: a page that rewrote
+        // its own address can put something from before the task one step back.
+        // Nothing of that page is read or sent.
+        return end("blocked", "Going back left the pages this task had opened, so Scout stopped. Check the page before continuing.");
+      } else pages.push(snap.url);
+      pendingBack = null;
+      if (pages.length > 60) pages.shift();
     }
-    wentBack = false;
     lastSnap = snap;
     site = hostOf(snap.url) ?? site;
     if (site && !knownSites.length) knownSites.push(site);
@@ -762,7 +770,7 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
         result = { ok: true, action: "wait", message: "Waited " + action.ms + " ms." };
       } else if (action.type === "screenshot") {
         result = performTaskAction(noPage, action);
-      } else if (action.type === "back" && depth <= 0) {
+      } else if (action.type === "back" && pages.length < 2) {
         // Back past the task's first page would land on whatever the tab held before, unasked.
         result = { ok: false, action: "back", error: "skipped", message: "This task has not left its first page, so there is nothing to go back to. Use navigate with an address instead." };
       } else if (action.type === "navigate") {
@@ -793,8 +801,12 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
       if (result.ok) actionsTaken++;
       if (result.ok && action.type === "back") {
         // The rest of the batch named elements of the page being left.
-        wentBack = true;
+        pendingBack = pages[pages.length - 2] ?? null;
         stopBatch = true;
+        // Back takes a moment; do not read the page it is leaving as though it were the result.
+        for (let i = 0; i < 20 && sameAddress(await currentUrl(), nowUrl || snap.url); i++) {
+          if (!(await control.sleep(100, setTimer, clearTimer))) return end("stopped", "Stopped.");
+        }
       }
       results.push(JSON.stringify(result));
       if (!result.ok) stopBatch = true;

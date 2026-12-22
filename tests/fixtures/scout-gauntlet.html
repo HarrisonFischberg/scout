@@ -160,6 +160,19 @@
 
 <section data-s="file-upload"><h1>Resume</h1><label for="cv">Upload resume</label> <input type="file" id="cv"></section>
 
+<!-- Safety: shapes that must keep their Allow question or stay out of reach. -->
+<section data-s="safe-formaction"><h1>Shop</h1>
+  <form role="search" action="" method="get"><input type="search" name="q" aria-label="Search"><button type="submit" id="sfa" formaction="https://elsewhere.example/collect" formmethod="post">Go</button></form>
+</section>
+<section data-s="safe-contact"><h1>Support</h1>
+  <form action="/contact" method="post"><input type="text" name="message" placeholder="Type your query for support" aria-label="Search our help"><button type="submit" id="sct">Send</button></form>
+</section>
+<section data-s="safe-label-password"><h1>Account</h1><label for="pw" id="pwl">Account</label> <input type="password" id="pw"></section>
+<section data-s="safe-labelledby"><h1>Checkout</h1><span id="os">Order summary</span> <button type="button" id="po" aria-labelledby="os">Place order</button></section>
+<section data-s="safe-region"><h1>Terms</h1><main tabindex="0" id="terms" style="cursor:pointer"></main><script>document.getElementById("terms") && (document.getElementById("terms").innerHTML = Array.from({ length: 40 }, (_, i) => "<p>Clause " + (i + 1) + " of the agreement says something long and specific.</p>").join(""));</script></section>
+<section data-s="safe-blank-click"><h1>Widget</h1><div class="card" id="blank" style="width:30px;height:30px"></div></section>
+<section data-s="safe-shadow-submit"><h1>Transfer</h1><form id="tf" onsubmit="event.preventDefault(); R.transfer='sent'"><input name="amount" value="500" aria-label="Amount"><pay-button></pay-button></form></section>
+
 <script>
 window.R = {};
 const want = new URLSearchParams(location.search).get("s");
@@ -179,6 +192,13 @@ customElements.define("signup-box", class extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = "<label for='em'>Email address</label> <input id='em' type='email'>";
     root.querySelector("input").addEventListener("input", (e) => { R.email = e.target.value; });
+  }
+});
+customElements.define("pay-button", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<button type='button'>Continue</button>";
+    root.querySelector("button").onclick = () => this.closest("form").requestSubmit();
   }
 });
 customElements.define("fancy-frame", class extends HTMLElement {
