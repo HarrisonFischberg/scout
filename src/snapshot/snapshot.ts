@@ -12,6 +12,14 @@ export interface SnapNode {
   hidden?: boolean;
   /** Current value of a form control (property, not attribute). */
   value?: string;
+  /** Scout mode: no control by markup, but the page treats it as one (pointer cursor, onclick, tabindex). */
+  clickable?: boolean;
+  /** Scout mode: a visible label standing in for a radio or checkbox the page hides. */
+  proxy?: { role: "radio" | "checkbox"; checked: boolean };
+  /** Scout mode: the control's label from aria-labelledby or the label that wraps it. */
+  label?: string;
+  /** Scout mode: text right before an unlabeled field ("City" in the table cell before it). */
+  hint?: string;
 }
 
 export interface SnapElement {
@@ -28,6 +36,10 @@ export interface SnapElement {
   expanded?: boolean;
   selected?: boolean;
   choices?: string[];
+  /** Scout mode: the form will not send while this is empty. */
+  required?: boolean;
+  /** Scout mode: why the browser rejects the current value. */
+  invalid?: string;
 }
 
 export interface Snapshot {
@@ -95,7 +107,9 @@ export function isSensitiveField(node: SnapNode): boolean {
 
 function roleOf(node: SnapNode): string | null {
   const explicit = node.attrs.role;
-  if (node.tag === "a") return node.attrs.href !== undefined ? "link" : null;
+  // A tab, menu item or switch built from a button or link is what its role says.
+  if ((node.tag === "a" || node.tag === "button") && explicit && WIDGET_ROLES.test(explicit) && explicit !== "button" && explicit !== "link") return explicit;
+  if (node.tag === "a") return node.attrs.href !== undefined ? "link" : node.clickable ? "clickable" : null;
   if (node.tag === "button" || node.tag === "summary") return "button";
   if (node.tag === "select") return "combobox";
   if (node.tag === "textarea") return "textbox";
@@ -104,11 +118,14 @@ function roleOf(node: SnapNode): string | null {
     if (type === "hidden") return null;
     return INPUT_ROLES[type] ?? "textbox";
   }
-  if (explicit && /^(button|link|checkbox|radio|tab|menuitem|menuitemradio|menuitemcheckbox|option|switch|textbox|combobox)$/.test(explicit)) {
+  if (explicit && WIDGET_ROLES.test(explicit)) {
     return explicit;
   }
-  return null;
+  if (node.proxy) return node.proxy.role;
+  return node.clickable ? "clickable" : null;
 }
+
+const WIDGET_ROLES = /^(button|link|checkbox|radio|tab|menuitem|menuitemradio|menuitemcheckbox|option|switch|textbox|combobox|searchbox|slider|spinbutton|treeitem)$/;
 
 function hasControl(node: SnapNode): boolean {
   return node.children.some((c) => c.tag !== "#text" && (roleOf(c) !== null || hasControl(c)));
@@ -155,13 +172,14 @@ function squash(s: string, max: number): string {
 
 function nameOf(node: SnapNode, labels: Map<string, string>): string {
   const a = node.attrs;
-  const own = a["aria-label"] || (a.id && labels.get(a.id)) || a.title || a.placeholder || a.alt;
+  const own = a["aria-label"] || node.label || (a.id && labels.get(a.id)) || a.title || a.placeholder || a.alt;
   if (own) return squash(own, MAX_NAME);
   if (node.tag === "input") {
     const type = (a.type ?? "text").toLowerCase();
     if (BUTTON_TYPES.includes(type)) return squash(node.value ?? a.value ?? "", MAX_NAME);
-    return squash(a.name ?? "", MAX_NAME);
+    return squash(node.hint || (a.name ?? ""), MAX_NAME);
   }
+  if (node.tag === "select" || node.tag === "textarea") return squash(node.hint ?? "", MAX_NAME);
   return squash(collectText(node), MAX_NAME);
 }
 
@@ -252,6 +270,7 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
           const selected = node.attrs["aria-selected"] ?? node.attrs["aria-checked"] ?? node.attrs["aria-pressed"];
           if (selected === "true" || selected === "false") el.selected = selected === "true";
           if (node.attrs["aria-disabled"] === "true") el.disabled = true;
+          if (node.proxy) el.selected = node.proxy.checked;
         }
         if (sensitive) {
           el.redacted = true;
@@ -268,7 +287,7 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
         push(`[${ref} ${role}${el.name ? ": " + el.name : ""}]`);
       }
       // Control content is already in the name or value; do not repeat it.
-      if (node.tag === "button" || node.tag === "a" || node.tag === "textarea" || node.tag === "select") return;
+      if (node.tag === "button" || node.tag === "a" || node.tag === "textarea" || node.tag === "select" || role === "clickable" || node.proxy) return;
     }
     if (sensitive) return;
     const spelled = !role && node.attrs["aria-label"] ? spelledOut(node, node.children.map(collectText).join(" ")) : null;
@@ -302,28 +321,112 @@ export function buildSnapshot(root: SnapNode, opts: SnapshotOptions): Snapshot {
   return { url: opts.url, title: opts.title, text, elements, truncated, ...(dialog ? { couponDialog: true } : {}) };
 }
 
+export interface DomOptions {
+  /**
+   * Scout mode: also read open shadow roots, find the things a page makes
+   * clickable without marking them up as controls, and work out field labels
+   * the way a person reading the page would.
+   */
+  rich?: boolean;
+}
+
+const NATIVE_CONTROL = "a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable='']";
+const LABELABLE = /^(input|select|textarea)$/;
+
+function shortText(s: string | null | undefined): string {
+  const t = (s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > 0 && t.length <= 80 ? t : "";
+}
+
+/** The label a person would read for this field: aria-labelledby, then the label wrapped around it. */
+function domLabel(el: Element): string {
+  const ids = el.getAttribute("aria-labelledby");
+  if (ids) {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const text = ids.split(/\s+/).map((id) => (id ? root.getElementById?.(id)?.textContent ?? "" : "")).join(" ");
+    if (shortText(text)) return shortText(text);
+  }
+  if (!LABELABLE.test(el.tagName.toLowerCase())) return "";
+  const wrap = el.closest("label");
+  if (!wrap) return "";
+  // The label's own words, without the text of controls inside it (a select's options).
+  let text = "";
+  const read = (n: Node): void => {
+    if (n.nodeType === 3) text += n.textContent ?? "";
+    else if (n.nodeType === 1 && !LABELABLE.test((n as Element).tagName.toLowerCase()) && (n as Element).tagName !== "BUTTON") n.childNodes.forEach(read);
+  };
+  read(wrap);
+  return shortText(text);
+}
+
+/** Text just before an unlabeled field: its previous sibling, or the cell or block before its own. */
+function domHint(el: Element): string {
+  let at: Element | null = el;
+  for (let depth = 0; at && depth < 3; depth++, at = at.parentElement) {
+    for (let prev = at.previousSibling; prev; prev = prev.previousSibling) {
+      if (prev.nodeType === 1 && (prev as Element).querySelector?.("input,select,textarea,button")) return "";
+      if (prev.nodeType === 1 && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test((prev as Element).tagName)) return "";
+      const text = shortText(prev.textContent);
+      if (text) return text;
+      if ((prev.textContent ?? "").trim()) return "";
+    }
+  }
+  return "";
+}
+
 /**
  * Adapt a live DOM element. Content script only; not unit-tested (no DOM in Vitest).
  * `map` records which element each node came from, so refs can be resolved (T009).
  */
-export function fromElement(el: Element, map?: Map<SnapNode, Element>): SnapNode {
+export function fromElement(el: Element, map?: Map<SnapNode, Element>, opts: DomOptions = {}, parentCursor = ""): SnapNode {
   const attrs: Record<string, string> = {};
   for (const a of Array.from(el.attributes)) attrs[a.name.toLowerCase()] = a.value;
-  const node: SnapNode = { tag: el.tagName.toLowerCase(), attrs, children: [] };
+  const tag = el.tagName.toLowerCase();
+  const node: SnapNode = { tag, attrs, children: [] };
   map?.set(node, el);
+  let cursor = parentCursor;
   if (el instanceof HTMLElement) {
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden") node.hidden = true;
+    cursor = cs.cursor;
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
     node.value = el.value;
   }
+  // Scout's own overlay (its Stop pill) is not part of the page.
+  if (opts.rich && attrs["data-scout-overlay"] !== undefined) node.hidden = true;
   if (node.hidden) return node;
-  for (const child of Array.from(el.childNodes)) {
+  if (opts.rich && el instanceof HTMLElement) {
+    const label = domLabel(el);
+    if (label) node.label = label;
+    if (LABELABLE.test(tag)) {
+      if (!label && !attrs["aria-label"] && !attrs.placeholder && !attrs.title && !(el as HTMLInputElement).labels?.length) {
+        const hint = domHint(el);
+        if (hint) node.hint = hint;
+      }
+    } else if (el instanceof HTMLLabelElement) {
+      // Styled radios and checkboxes: the real input is hidden and the label is what a person presses.
+      const control = el.control;
+      if (control instanceof HTMLInputElement && (control.type === "radio" || control.type === "checkbox") && !control.disabled
+          && (control.getClientRects().length === 0 || getComputedStyle(control).visibility === "hidden")) {
+        node.proxy = { role: control.type, checked: control.checked };
+      }
+    } else if (tag !== "html" && tag !== "body" && !el.matches(NATIVE_CONTROL) && !el.isContentEditable
+        && (attrs.onclick !== undefined || (attrs.tabindex !== undefined && Number(attrs.tabindex) >= 0) || (cursor === "pointer" && parentCursor !== "pointer"))
+        && el.getClientRects().length > 0 && !el.querySelector(NATIVE_CONTROL + ",label") && !el.closest("a[href],button,label")) {
+      node.clickable = true;
+    }
+  }
+  // What is rendered: a shadow root in place of the host's children, and a
+  // slot's assigned nodes in place of its fallback content.
+  const shadow = opts.rich ? el.shadowRoot : null;
+  const assigned = opts.rich && el instanceof HTMLSlotElement ? el.assignedNodes({ flatten: true }) : [];
+  const kids = shadow ? Array.from(shadow.childNodes) : assigned.length ? assigned : Array.from(el.childNodes);
+  for (const child of kids) {
     if (child.nodeType === 3) {
       node.children.push({ tag: "#text", attrs: {}, text: child.textContent ?? "", children: [] });
     } else if (child.nodeType === 1) {
-      node.children.push(fromElement(child as Element, map));
+      node.children.push(fromElement(child as Element, map, opts, cursor));
     }
   }
   return node;

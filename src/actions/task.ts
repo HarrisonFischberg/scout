@@ -42,21 +42,31 @@ export interface ProbeResult {
   readonly?: boolean;
   /** Inside a form, so Enter may submit it. */
   inForm?: boolean;
+  /** That form is the site's own search box: one search field, sent to this site. */
+  search?: boolean;
 }
 
 export interface TaskPage {
   /** Finds the element for a ref or at a point (CSS pixels). Null when nothing is there. */
   probe(target: Target | "focused"): ProbeResult | null;
   click(target: Target, kind: "click" | "double_click" | "right_click"): boolean;
+  /** Pointer onto the target, no press. */
+  hover?(target: Target): boolean;
+  /** The browser's Back. False when this tab has no earlier page. */
+  back?(): boolean;
   /** Appends `text` to the target (or the focused element). False when it accepts no text. */
   type(target: Target | undefined, text: string): boolean;
-  /** Clears the field, then sets `value`. */
-  fill(target: Target, value: string): boolean;
+  /** Clears the field, then sets `value`. A string says why the field did not take it. */
+  fill(target: Target, value: string): boolean | string;
   key(target: Target | undefined, key: string, modifiers: readonly string[]): boolean;
-  scroll(direction: ScrollDirection, amount: number | undefined, target: Target | undefined): boolean;
+  /** A string is a note for the model ("already at the bottom"); the scroll still counts as done. */
+  scroll(direction: ScrollDirection, amount: number | undefined, target: Target | undefined): boolean | string;
   scrollTo(target: Target): boolean;
   drag(from: Target, to: Target): boolean;
 }
+
+/** Browsers let only a person choose a file, so Scout says so instead of reporting a click that did nothing. */
+const NO_FILES = "Scout cannot choose files. Ask the user to pick the file themselves, then carry on.";
 
 const fail = (action: string, error: TaskErrorCode, message: string): TaskActionResult => ({ ok: false, action, message, error });
 
@@ -79,6 +89,7 @@ export function performTaskAction(page: TaskPage, action: TaskAction): TaskActio
       const el = page.probe(a.target);
       if (!el) return fail(name, "no_target", "Nothing is at " + targetLabel(a.target) + ". Take a new look at the page.");
       if (el.disabled) return fail(name, "disabled", "The element at " + targetLabel(a.target) + " is disabled.");
+      if (el.type === "file") return fail(name, "skipped", NO_FILES);
       if (!page.click(a.target, a.type)) return fail(name, "failed", "Could not " + a.type.replace("_", "-") + " " + targetLabel(a.target) + ".");
       return { ok: true, action: name, message: (a.type === "click" ? "Clicked " : a.type === "double_click" ? "Double-clicked " : "Right-clicked ") + targetLabel(a.target) + "." };
     }
@@ -96,7 +107,9 @@ export function performTaskAction(page: TaskPage, action: TaskAction): TaskActio
         if (!el) return fail(name, "no_target", "Nothing is at " + targetLabel(action.target) + ".");
         if (el.disabled) return fail(name, "disabled", "That field is disabled.");
         if (el.readonly) return fail(name, "not_typeable", "That field is read-only.");
-        if (!page.fill(action.target, action.value)) return fail(name, "not_typeable", "That element is not a field.");
+        if (el.type === "file") return fail(name, "skipped", NO_FILES);
+        const filled = page.fill(action.target, action.value);
+        if (filled !== true) return fail(name, "not_typeable", typeof filled === "string" ? filled : "That element is not a field.");
         return { ok: true, action: name, message: "Filled " + targetLabel(action.target) + " with " + action.value.length + " characters." };
       }
       case "key": {
@@ -106,14 +119,23 @@ export function performTaskAction(page: TaskPage, action: TaskAction): TaskActio
       }
       case "scroll": {
         if (action.target && !page.probe(action.target)) return fail(name, "no_target", "Nothing is at " + targetLabel(action.target) + ".");
-        if (!page.scroll(action.direction, action.amount, action.target)) return fail(name, "failed", "Could not scroll.");
-        return { ok: true, action: name, message: "Scrolled " + action.direction + "." };
+        const scrolled = page.scroll(action.direction, action.amount, action.target);
+        if (!scrolled) return fail(name, "failed", "Could not scroll.");
+        return { ok: true, action: name, message: typeof scrolled === "string" ? scrolled : "Scrolled " + action.direction + "." };
       }
       case "scroll_to_element": {
         if (!page.probe(action.target)) return fail(name, "no_target", "Nothing is at " + targetLabel(action.target) + ".");
         if (!page.scrollTo(action.target)) return fail(name, "failed", "Could not scroll there.");
         return { ok: true, action: name, message: "Scrolled " + targetLabel(action.target) + " into view." };
       }
+      case "hover": {
+        if (!page.probe(action.target)) return fail(name, "no_target", "Nothing is at " + targetLabel(action.target) + ". Take a new look at the page.");
+        if (!page.hover?.(action.target)) return fail(name, "failed", "Could not point at " + targetLabel(action.target) + ".");
+        return { ok: true, action: name, message: "Pointer is on " + targetLabel(action.target) + "." };
+      }
+      case "back":
+        if (!page.back?.()) return fail(name, "failed", "This tab has no earlier page. Use navigate with the address instead.");
+        return { ok: true, action: name, message: "Went back one page." };
       case "drag": {
         if (!page.probe(action.from)) return fail(name, "no_target", "Nothing is at " + targetLabel(action.from) + ".");
         if (!page.drag(action.from, action.to)) return fail(name, "failed", "Could not drag.");
