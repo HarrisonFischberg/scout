@@ -1,4 +1,4 @@
-import type { ModelPrice } from "../cost";
+import { CACHE_WRITE, costAtRates, type ModelPrice } from "../cost";
 import type { ChatRequest, Usage } from "../providers/types";
 import { DEFAULT_TASK_USD } from "../settings/spending";
 import { scoutPriceFor } from "./openai-prices";
@@ -43,7 +43,9 @@ export class TaskSpending {
     if (!this.priced || req.model !== this.model || !Number.isSafeInteger(req.maxTokens) || req.maxTokens <= 0) return 0;
     const input = reserveInput(req);
     const rates = this.price(input)!;
-    const available = this.remainingUsd * 1_000_000 - input * rates.inputPerMTok;
+    // Reserve the full cache-write price for a cold Anthropic prompt.
+    const factor = req.model.startsWith("claude-") && req.cache !== false ? CACHE_WRITE : 1;
+    const available = this.remainingUsd * 1_000_000 - input * rates.inputPerMTok * factor;
     const cap = Math.min(req.maxTokens, Math.floor(available / rates.outputPerMTok));
     return cap >= Math.min(req.maxTokens, 512) ? cap : 0;
   }
@@ -55,9 +57,15 @@ export class TaskSpending {
       ? reported.inputTokens : reserveInput(req);
     const outputTokens = reported && Number.isSafeInteger(reported.outputTokens) && reported.outputTokens > 0
       ? reported.outputTokens : req.maxTokens;
-    const rates = this.price(inputTokens);
-    if (!rates || req.model !== this.model) throw new Error("Scout needs token rates for the selected model.");
-    this.spent += (inputTokens * rates.inputPerMTok + outputTokens * rates.outputPerMTok) / 1_000_000;
-    return { inputTokens, outputTokens };
+    if (!this.rates || req.model !== this.model) throw new Error("Scout needs token rates for the selected model.");
+    const usage: Usage = { inputTokens, outputTokens };
+    const read = reported?.cacheReadTokens ?? 0;
+    const wrote = reported?.cacheWriteTokens ?? 0;
+    if (Number.isSafeInteger(read) && Number.isSafeInteger(wrote) && read >= 0 && wrote >= 0 && read + wrote <= inputTokens) {
+      if (read) usage.cacheReadTokens = read;
+      if (wrote) usage.cacheWriteTokens = wrote;
+    }
+    this.spent += costAtRates(this.rates, usage);
+    return usage;
   }
 }

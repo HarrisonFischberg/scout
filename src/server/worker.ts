@@ -385,7 +385,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
       visiting?.stop.abort();
       failedComparison = undefined;
       await Promise.all([server.stopAll(), taskHost.stopAll(), couponHost.stopAll()]);
-      toolLog.forget();
+      await toolLog.forget();
       return { ok: true };
     },
     "chat.tool_result": (p: {

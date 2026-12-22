@@ -109,6 +109,16 @@ async function ask(page: Page, text: string): Promise<void> {
 
 const lastAnswer = (page: Page) => page.getByRole("log").locator(".msg.assistant").last();
 
+// The answer types out at a steady pace (src/panel/typing.ts, owner 2026-10-18):
+// the sample answer takes about 6 s, longer than the 5 s default. Chromium runs
+// every animation frame, so the whole reveal plays; waits for the finished
+// answer use this.
+const REVEAL = { timeout: 15_000 };
+
+// Since #83 (3bc6830, owner request 2026-10-21) a question that is not about the
+// open page is sent without it (src/chat/intent.ts). Tests of the shared page
+// (its read, its [1] source chip) ask about "this page".
+
 test("a tool request mid-stream runs and the same answer continues", async ({ page }) => {
   await openPopup(page);
   await ask(page, "What is on this page? [mock:tool=read_page]");
@@ -288,6 +298,7 @@ test("answers render tables, code with a Copy button, math, and numbered sources
   await openPopup(page);
   await ask(page, "Show me everything on this page");
   const answer = lastAnswer(page);
+  await expect(answer.getByRole("group", { name: "Answer actions" })).toBeVisible(REVEAL);
   await expect(answer.locator("table")).toContainText("Widget");
   await expect(answer.getByRole("button", { name: "Copy code (js)" })).toBeVisible();
   await expect(answer.locator("math")).toHaveCount(1);
@@ -304,7 +315,7 @@ test("web citations show as linked chips with a sources list, never as raw [12-1
   await openPopup(page);
   await ask(page, "Firm bean bag for sitting? [mock:cited]");
   const answer = lastAnswer(page);
-  await expect(answer.getByRole("button", { name: /sources?$/ })).toBeVisible();
+  await expect(answer.getByRole("button", { name: /sources?$/ })).toBeVisible(REVEAL);
   await expect(answer.locator("p").first().locator("a.cite")).toHaveText(["reviews", "beanbags"]);
   await expect(answer.locator("a.cite").first()).toHaveAttribute("href", "https://reviews.example/fuf");
   await expect(answer.locator("p").first()).toHaveText("Big Joe Fuf costs about half as much as Moon Pod. It is firm and good for reading. reviews beanbags");
@@ -328,7 +339,7 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
   await ask(page, "Show me everything on this page");
   const answer = lastAnswer(page);
   const actions = answer.getByRole("group", { name: "Answer actions" });
-  await expect(actions).toBeVisible();
+  await expect(actions).toBeVisible(REVEAL);
 
   // Hovering a chip shows the source's card; moving away hides it.
   await answer.locator("a.cite").first().hover();
@@ -357,8 +368,9 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
   await bad.click();
   await expect(good).toHaveAttribute("aria-pressed", "false");
   await expect(bad).toHaveAttribute("aria-pressed", "true");
-  const ratings = await page.evaluate(() => (globalThis as unknown as { __store: Record<string, unknown> }).__store.ratings);
-  expect(Object.values(ratings as Record<string, string>)).toEqual(["down"]);
+  await expect.poll(() => page.evaluate(() =>
+    Object.values((globalThis as unknown as { __store: { ratings?: Record<string, string> } }).__store.ratings ?? {})
+  )).toEqual(["down"]);
 
   const toggle = actions.getByRole("button", { name: "1 source" });
   await expect(answer.getByRole("list", { name: "Sources" })).toBeHidden();
@@ -370,10 +382,10 @@ test("a finished answer has Copy, Share, ratings, Branch, its sources, and sourc
 test("Branch starts a new chat from an earlier answer, keeping its sources", async ({ page }) => {
   await openPopup(page);
   await ask(page, "First question about this page");
-  await expect(lastAnswer(page).getByRole("group", { name: "Answer actions" })).toBeVisible();
+  await expect(lastAnswer(page).getByRole("group", { name: "Answer actions" })).toBeVisible(REVEAL);
   await ask(page, "Second question");
   await expect(page.getByRole("log").locator(".msg.assistant")).toHaveCount(2);
-  await expect(lastAnswer(page).getByRole("group", { name: "Answer actions" })).toBeVisible();
+  await expect(lastAnswer(page).getByRole("group", { name: "Answer actions" })).toBeVisible(REVEAL);
 
   await page.getByRole("log").locator(".msg.assistant").first().getByRole("button", { name: "Branch from this answer" }).click();
   await expect(page.locator("#status")).toContainText("Branched into a new chat");
