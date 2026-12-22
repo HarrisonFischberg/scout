@@ -234,7 +234,16 @@ export class TaskHost {
       } else {
         record.done = { status: e.status, summary: e.summary, usage: e.usage };
         record.state = "running";
-        this.emit(record, { kind: "done", status: e.status, summary: e.summary, input_tokens: e.usage.inputTokens, output_tokens: e.usage.outputTokens, ...(e.usage.estimatedUsd !== undefined ? { estimatedUsd: e.usage.estimatedUsd } : {}) });
+        this.emit(record, {
+          kind: "done",
+          status: e.status,
+          summary: e.summary,
+          ...(e.usage.estimatedUsd !== undefined ? { estimatedUsd: e.usage.estimatedUsd } : {}),
+          input_tokens: e.usage.inputTokens,
+          output_tokens: e.usage.outputTokens,
+          ...(e.usage.cacheReadTokens ? { cache_read_tokens: e.usage.cacheReadTokens } : {}),
+          ...(e.usage.cacheWriteTokens ? { cache_write_tokens: e.usage.cacheWriteTokens } : {}),
+        });
       }
     };
     const confirm = (req: ConfirmRequest): Promise<ConfirmDecision> =>

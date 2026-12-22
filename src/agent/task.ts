@@ -26,7 +26,7 @@ import { unfence } from "../chat/prompt";
 import { redactSecrets } from "../context/clean";
 import { alwaysAllowed, blockedBy, hostOf, screenshotDecision, type PageAccess } from "../permissions/gate";
 import { ProviderError } from "../providers/errors";
-import { stripToolMarkup } from "../providers/types";
+import { addUsage, stripToolMarkup } from "../providers/types";
 import type { ChatRequest, ContentPart, Effort, ProviderClient, ToolSpec, Usage } from "../providers/types";
 import { classifyNavigation, classifyTaskAction, detectCaptcha, type Classification, type SensitiveKind } from "../safety/classifier";
 import type { Snapshot } from "../snapshot/snapshot";
@@ -574,8 +574,7 @@ export async function runTask(deps: TaskDeps): Promise<TaskOutcome> {
       return end("error", err instanceof ProviderError ? err.userMessage : "Something went wrong. Try again.");
     }
     const charged = spending.charge(req, reported);
-    usage.inputTokens += charged.inputTokens;
-    usage.outputTokens += charged.outputTokens;
+    addUsage(usage, charged);
     if (halted()) return end("stopped", "Stopped.");
     note = (stripToolMarkup(note) ?? note).trim();
     const finish = call?.name === "finish" ? call.input as { summary?: unknown; completed?: unknown; deadEnd?: unknown } | null : null;

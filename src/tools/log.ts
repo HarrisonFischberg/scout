@@ -36,6 +36,8 @@ export function pruneToolLog(entries: ToolLogEntry[], retention: Retention, now:
 export class ToolLog {
   private memory: ToolLogEntry[] = [];
   private queue: Promise<void> = Promise.resolve();
+  /** Raised by forget(): writes queued before it are dropped, so none lands after Delete all data. */
+  private generation = 0;
 
   constructor(
     private readonly storage: Pick<StorageArea, "get" | "set"> | undefined,
@@ -47,11 +49,14 @@ export class ToolLog {
     this.memory = [...this.memory, entry].slice(-MAX_LOG);
     const storage = this.storage;
     if (!storage) return Promise.resolve();
+    const generation = this.generation;
     this.queue = this.queue
       .then(async () => {
+        if (generation !== this.generation) return;
         const retention = await this.retention();
-        if (retention === "off") return;
+        if (retention === "off" || generation !== this.generation) return;
         const got = await storage.get(TOOL_LOG_KEY);
+        if (generation !== this.generation) return;
         await storage.set({ [TOOL_LOG_KEY]: pruneToolLog([...parseToolLog(got[TOOL_LOG_KEY]), entry], retention, entry.at) });
       })
       .catch(() => undefined);
@@ -70,8 +75,10 @@ export class ToolLog {
     return [...entries].sort((a, b) => b.at - a.at);
   }
 
-  /** After Delete all data or Clear activity. */
-  forget(): void {
+  /** After Delete all data or Clear activity. Settles once a write already under way has landed, so the wipe that follows is the last. */
+  forget(): Promise<void> {
     this.memory = [];
+    this.generation++;
+    return this.queue;
   }
 }

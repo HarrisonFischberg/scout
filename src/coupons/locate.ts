@@ -87,6 +87,8 @@ export async function locateForm(
       messages: [{ role: "user", content: locateView(snap) }],
       // Room for the model's thinking before a short JSON reply.
       maxTokens: 4000,
+      // One request, never sent again: nothing would read a cache entry.
+      cache: false,
       ...(effort ? { effort } : {}),
       ...(signal ? { signal } : {}),
     })) {
