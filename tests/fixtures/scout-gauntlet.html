@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Scout gauntlet</title>
+<style>
+  body { font: 16px system-ui; margin: 16px; }
+  .card { cursor: pointer; border: 1px solid #999; padding: 8px; margin: 4px 0; }
+  .swatch { display: inline-block; border: 1px solid #999; padding: 6px 10px; }
+  .gone { display: none; }
+</style>
+</head>
+<body>
+<!-- Synthetic widgets of the kinds real sites use. tests/e2e/scout-gauntlet.spec.ts
+     shows one section at a time (?s=id) and drives it through Scout mode's real
+     runner and content script with a scripted model. Outcomes land in window.R. -->
+
+<section data-s="shadow-button"><h1>Cookie notice</h1><cookie-banner></cookie-banner></section>
+
+<section data-s="shadow-input"><h1>Newsletter</h1><signup-box></signup-box></section>
+
+<section data-s="shadow-slot"><h1>Slotted</h1><fancy-frame><button type="button" onclick="R.slot='yes'">Continue to seats</button></fancy-frame></section>
+
+<section data-s="div-click"><h1>Shirts</h1>
+  <div class="card" id="card-red">Red shirt</div>
+  <div class="card" id="card-blue">Blue shirt</div>
+</section>
+
+<section data-s="span-onclick"><h1>Review</h1><p>Great lamp, would buy again… <span onclick="R.more='yes'">Show more</span></p></section>
+
+<section data-s="tabindex-div"><h1>Orders</h1><div tabindex="0" id="row1">Order 1042 details</div></section>
+
+<section data-s="icon-div"><h1>Promo</h1><p>Sale ends soon.</p>
+  <div class="card" id="closer" style="width:24px"><svg width="16" height="16"><title>Close promotion</title><path d="M0 0L16 16"/></svg></div>
+</section>
+
+<section data-s="hidden-radio"><h1>Size</h1>
+  <input class="gone" type="radio" name="size" id="s-s" value="S"><label class="swatch" for="s-s">Small</label>
+  <input class="gone" type="radio" name="size" id="s-m" value="M"><label class="swatch" for="s-m">Medium</label>
+  <input class="gone" type="radio" name="size" id="s-l" value="L"><label class="swatch" for="s-l">Large</label>
+</section>
+
+<section data-s="hidden-checkbox"><h1>Extras</h1>
+  <label class="swatch"><input class="gone" type="checkbox" id="gift">Gift wrap</label>
+</section>
+
+<section data-s="hover-menu"><h1>Store</h1>
+  <nav><div id="products-menu" style="display:inline-block"><a href="#products" id="products">Products</a>
+    <ul id="submenu" class="gone"><li><a href="#laptops" onclick="R.menu='laptops'">Laptops</a></li><li><a href="#phones">Phones</a></li></ul></div></nav>
+</section>
+
+<section data-s="rich-editor"><h1>Message</h1>
+  <div id="editor" contenteditable="true" role="textbox" aria-label="Message body" style="border:1px solid #999;min-height:60px"><p><br></p></div>
+</section>
+
+<section data-s="plain-editable"><h1>Note</h1>
+  <div id="plain" contenteditable="true" role="textbox" aria-label="Quick note" style="border:1px solid #999;min-height:30px"></div>
+</section>
+
+<section data-s="keyup-suggest"><h1>Flights</h1>
+  <label for="city">Destination</label> <input id="city" autocomplete="off"><ul id="suggest" role="listbox"></ul>
+</section>
+
+<section data-s="input-suggest"><h1>Hotels</h1>
+  <label for="hotel-city">Where to</label> <input id="hotel-city" autocomplete="off"><ul id="hotel-suggest" role="listbox"></ul>
+</section>
+
+<section data-s="enter-search"><h1>Docs</h1><input id="q" type="search" aria-label="Search docs"><div id="results"></div></section>
+
+<section data-s="search-form"><h1>Shop</h1>
+  <form role="search" action="" method="get" id="sf"><input type="search" name="q" aria-label="Search products"><button type="submit">Search</button></form>
+</section>
+
+<section data-s="date"><h1>Booking</h1><label for="d">Check-in date</label> <input id="d" type="date"></section>
+<section data-s="time"><h1>Reservation</h1><label for="t">Arrival time</label> <input id="t" type="time"></section>
+<section data-s="number"><h1>Budget</h1><label for="n">Monthly budget</label> <input id="n" type="number"></section>
+<section data-s="range"><h1>Volume</h1><label for="r">Volume</label> <input id="r" type="range" min="0" max="100" value="10"></section>
+
+<section data-s="select-partial"><h1>Address</h1><label for="state">State</label>
+  <select id="state"><option value="">Choose</option><option value="CA">CA - California</option><option value="NY">NY - New York</option><option value="TX">TX - Texas</option></select>
+</section>
+
+<section data-s="select-long"><h1>Country</h1><label for="country">Country</label><select id="country"></select></section>
+
+<section data-s="multi-select"><h1>Toppings</h1><label for="tops">Toppings</label>
+  <select id="tops" multiple><option>Cheese</option><option>Mushroom</option><option>Olives</option><option>Peppers</option></select>
+</section>
+
+<section data-s="inner-scroll"><h1>Inbox</h1><div id="pane" style="height:300px;overflow:auto;border:1px solid #999"></div></section>
+
+<section data-s="custom-combobox"><h1>Plan</h1>
+  <div id="cb" role="combobox" aria-expanded="false" aria-label="Billing period" tabindex="0">Monthly</div>
+</section>
+
+<section data-s="required"><h1>Contact</h1>
+  <form id="rf" onsubmit="event.preventDefault(); R.sent = document.getElementById('rf-email').value">
+    <label for="rf-name">Name</label> <input id="rf-name" value="Ada">
+    <label for="rf-email">Work email</label> <input id="rf-email" type="email" required>
+    <button type="submit">Request callback</button>
+  </form>
+</section>
+
+<section data-s="wrapped-label"><h1>Profile</h1>
+  <label>First name <input id="fn"></label> <label>Last name <input id="ln"></label>
+</section>
+
+<section data-s="labelledby"><h1>Phone</h1><span id="ph-l">Mobile phone</span> <input id="ph" aria-labelledby="ph-l"></section>
+
+<section data-s="table-form"><h1>Shipping</h1>
+  <table><tr><td>City</td><td><input id="tc"></td></tr><tr><td>Postcode</td><td><input id="tp"></td></tr></table>
+</section>
+
+<section data-s="back"><h1 id="bh">Results</h1><div id="bv"></div></section>
+
+<section data-s="wizard"><h1>Sign up for a tour</h1><div id="wz"></div></section>
+
+<section data-s="pagination"><h1>Catalog</h1><ul id="pl"></ul><button type="button" id="pn">Next page</button></section>
+
+<section data-s="tabs"><h1>Product</h1>
+  <div role="tablist"><button role="tab" aria-selected="true" id="tab-a" type="button">Description</button><button role="tab" aria-selected="false" id="tab-b" type="button">Reviews</button></div>
+  <div id="tabpanel">A sturdy lamp.</div>
+</section>
+
+<section data-s="accordion"><h1>FAQ</h1>
+  <button type="button" aria-expanded="false" id="acc">Return policy</button><div id="acc-p" class="gone"><a href="#label" onclick="R.acc='label'">Print a return label</a></div>
+</section>
+
+<section data-s="switch"><h1>Settings</h1><div role="switch" aria-checked="false" tabindex="0" id="sw" aria-label="Dark mode"></div></section>
+
+<section data-s="stepper"><h1>Cart</h1>
+  <button type="button" aria-label="Decrease quantity" id="minus">−</button> <span id="qty">1</span> <button type="button" aria-label="Increase quantity" id="plus">+</button>
+</section>
+
+<section data-s="sort"><h1>Lamps</h1><label for="sort">Sort by</label>
+  <select id="sort"><option value="rel">Relevance</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select><ul id="sl"></ul>
+</section>
+
+<section data-s="modal-close"><h1>Article</h1><p>Reading…</p>
+  <div role="dialog" aria-modal="true" aria-label="Subscribe" id="modal"><p>Join our list</p><button type="button" aria-label="Close" id="mx">×</button></div>
+</section>
+
+<section data-s="textarea"><h1>Feedback</h1><label for="ta">Comments for the team</label> <textarea id="ta"></textarea></section>
+
+<section data-s="checklist"><h1>Dietary needs</h1>
+  <label><input type="checkbox" value="veg"> Vegetarian</label><label><input type="checkbox" value="gf"> Gluten free</label><label><input type="checkbox" value="nut"> Nut allergy</label>
+</section>
+
+<section data-s="async-filter"><h1>Lamps on sale</h1>
+  <label><input type="checkbox" id="af"> Under $50</label><ul id="afl"><li><a href="#lux">Luxury lamp $400</a></li></ul>
+</section>
+
+<section data-s="double-click"><h1>Files</h1><div id="file" class="card">Report draft</div></section>
+
+<section data-s="aria-radio"><h1>Delivery</h1>
+  <div role="radiogroup"><div role="radio" aria-checked="true" tabindex="0" id="ship-std">Standard</div><div role="radio" aria-checked="false" tabindex="0" id="ship-exp">Express</div></div>
+</section>
+
+<section data-s="load-more"><h1>Reviews</h1><ul id="lm"></ul><button type="button" id="lmb">Load more reviews</button></section>
+
+<section data-s="file-upload"><h1>Resume</h1><label for="cv">Upload resume</label> <input type="file" id="cv"></section>
+
+<!-- Safety: shapes that must keep their Allow question or stay out of reach. -->
+<section data-s="safe-formaction"><h1>Shop</h1>
+  <form role="search" action="" method="get"><input type="search" name="q" aria-label="Search"><button type="submit" id="sfa" formaction="https://elsewhere.example/collect" formmethod="post">Go</button></form>
+</section>
+<section data-s="safe-contact"><h1>Support</h1>
+  <form action="/contact" method="post"><input type="text" name="message" placeholder="Type your query for support" aria-label="Search our help"><button type="submit" id="sct">Send</button></form>
+</section>
+<section data-s="safe-label-password"><h1>Account</h1><label for="pw" id="pwl">Account</label> <input type="password" id="pw"></section>
+<section data-s="safe-labelledby"><h1>Checkout</h1><span id="os">Order summary</span> <button type="button" id="po" aria-labelledby="os">Place order</button></section>
+<section data-s="safe-region"><h1>Terms</h1><main tabindex="0" id="terms" style="cursor:pointer"></main><script>document.getElementById("terms") && (document.getElementById("terms").innerHTML = Array.from({ length: 40 }, (_, i) => "<p>Clause " + (i + 1) + " of the agreement says something long and specific.</p>").join(""));</script></section>
+<section data-s="safe-blank-click"><h1>Widget</h1><div class="card" id="blank" style="width:30px;height:30px"></div></section>
+<section data-s="safe-shadow-submit"><h1>Transfer</h1><form id="tf" onsubmit="event.preventDefault(); R.transfer='sent'"><input name="amount" value="500" aria-label="Amount"><pay-button></pay-button></form></section>
+
+<script>
+window.R = {};
+const want = new URLSearchParams(location.search).get("s");
+for (const s of document.querySelectorAll("section")) if (want && s.dataset.s !== want) s.remove();
+const $ = (id) => document.getElementById(id);
+const on = (id, type, fn) => { const el = $(id); if (el) el.addEventListener(type, fn); };
+
+customElements.define("cookie-banner", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<p>We use cookies.</p><button type='button'>Accept all cookies</button><button type='button'>Reject</button>";
+    root.querySelector("button").onclick = () => { R.cookies = "accepted"; };
+  }
+});
+customElements.define("signup-box", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<label for='em'>Email address</label> <input id='em' type='email'>";
+    root.querySelector("input").addEventListener("input", (e) => { R.email = e.target.value; });
+  }
+});
+customElements.define("pay-button", class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<button type='button'>Continue</button>";
+    root.querySelector("button").onclick = () => this.closest("form").requestSubmit();
+  }
+});
+customElements.define("fancy-frame", class extends HTMLElement {
+  connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<div style='border:2px solid'><slot></slot></div>"; }
+});
+
+on("card-blue", "click", () => { R.card = "blue"; });
+on("card-red", "click", () => { R.card = "red"; });
+on("row1", "click", () => { R.row = "1042"; });
+on("closer", "click", () => { R.closed = "yes"; });
+for (const r of document.querySelectorAll("input[name=size]")) r.addEventListener("change", () => { R.size = r.value; });
+on("gift", "change", () => { R.gift = $("gift").checked; });
+// Opens only for a real pointer: the menu ignores a bare click.
+on("products-menu", "mouseenter", () => $("submenu").classList.remove("gone"));
+on("products-menu", "mouseover", () => $("submenu").classList.remove("gone"));
+
+// A structured editor: it keeps its own model from input events and repairs the DOM.
+on("editor", "input", () => {
+  const ed = $("editor");
+  if (!ed.querySelector("p")) { R.editorBroken = true; }
+  R.editor = ed.querySelector("p") ? ed.querySelector("p").textContent : "";
+});
+on("plain", "input", () => { R.plain = $("plain").textContent; });
+
+const cities = ["Paris", "Parma", "Perth", "Prague"];
+const suggest = (input, list, key) => {
+  const v = $(input).value.toLowerCase();
+  $(list).innerHTML = "";
+  if (v.length < 2) return;
+  for (const c of cities.filter((c) => c.toLowerCase().startsWith(v))) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option"); li.textContent = c;
+    li.onclick = () => { $(input).value = c; R[key] = c; $(list).innerHTML = ""; };
+    $(list).append(li);
+  }
+};
+on("city", "keyup", () => suggest("city", "suggest", "city"));
+on("hotel-city", "input", () => suggest("hotel-city", "hotel-suggest", "hotel"));
+on("q", "keydown", (e) => { if (e.key === "Enter") { R.search = $("q").value; $("results").textContent = "3 results for " + $("q").value; } });
+on("sf", "submit", (e) => { e.preventDefault(); R.shopSearch = new FormData($("sf")).get("q"); });
+for (const id of ["d", "t", "n", "r"]) { on(id, "change", () => { R[id] = $(id).value; }); on(id, "input", () => { R[id] = $(id).value; }); }
+on("state", "change", () => { R.state = $("state").value; });
+if ($("country")) {
+  const names = ["Afghanistan", "Albania", "Algeria"];
+  for (let i = 0; i < 180; i++) names.push("Territory " + (i + 1));
+  names.push("United Kingdom", "United States", "Uruguay");
+  $("country").innerHTML = "<option value=''>Select a country</option>" + names.map((n) => "<option>" + n + "</option>").join("");
+  on("country", "change", () => { R.country = $("country").value; });
+}
+on("tops", "change", () => { R.tops = Array.from($("tops").selectedOptions).map((o) => o.value).join(","); });
+
+if ($("pane")) {
+  // The document itself never scrolls: the list lives in its own pane and grows as it is scrolled.
+  document.documentElement.style.overflow = "hidden";
+  const pane = $("pane");
+  let n = 0;
+  const more = () => { for (let i = 0; i < 20; i++) { n++; const d = document.createElement("div"); d.style.height = "40px"; d.innerHTML = "<button type='button'>Message " + n + "</button>"; d.firstChild.onclick = ((k) => () => { R.message = k; })(n); pane.append(d); } };
+  more();
+  pane.addEventListener("scroll", () => { if (n < 60 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 60) more(); });
+}
+
+on("cb", "click", () => {
+  const cb = $("cb");
+  if (cb.getAttribute("aria-expanded") === "true") return;
+  cb.setAttribute("aria-expanded", "true");
+  const list = document.createElement("ul");
+  list.setAttribute("role", "listbox"); list.id = "cb-list";
+  for (const name of ["Monthly", "Yearly (2 months free)", "Lifetime"]) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option"); li.textContent = name;
+    li.onclick = () => { cb.textContent = name; R.period = name; cb.setAttribute("aria-expanded", "false"); list.remove(); };
+    list.append(li);
+  }
+  document.body.append(list);
+});
+
+on("fn", "input", () => { R.first = $("fn").value; }); on("ln", "input", () => { R.last = $("ln").value; });
+on("ph", "input", () => { R.phone = $("ph").value; });
+on("tc", "input", () => { R.city2 = $("tc").value; }); on("tp", "input", () => { R.postcode = $("tp").value; });
+
+if ($("bv")) {
+  const render = () => {
+    const item = new URLSearchParams(location.search).get("item");
+    $("bh").textContent = item ? "Lamp " + item : "Results";
+    $("bv").innerHTML = item ? "<p>Price of lamp " + item + ": $" + (item === "A" ? 80 : 45) + "</p>"
+      : "<a href='#' data-i='A'>Lamp A</a> <a href='#' data-i='B'>Lamp B</a>";
+    for (const a of $("bv").querySelectorAll("a")) a.onclick = (e) => { e.preventDefault(); history.pushState({}, "", location.pathname + "?s=back&item=" + a.dataset.i); (R.seen ||= []).push(a.dataset.i); render(); };
+  };
+  addEventListener("popstate", () => { R.backs = (R.backs || 0) + 1; render(); });
+  render();
+}
+
+if ($("wz")) {
+  const state = { step: 1 };
+  const draw = () => {
+    const w = $("wz");
+    if (state.step === 1) w.innerHTML = "<p>Step 1 of 3</p><label for='wn'>Full name</label> <input id='wn'><button type='button' id='w-next'>Next</button>";
+    if (state.step === 2) w.innerHTML = "<p>Step 2 of 3</p><label><input type='radio' name='tour' value='am'> Morning tour</label><label><input type='radio' name='tour' value='pm'> Evening tour</label><button type='button' id='w-next'>Next</button>";
+    if (state.step === 3) w.innerHTML = "<p>Step 3 of 3. Review: " + state.name + ", " + state.tour + "</p><button type='button' id='w-done'>Save draft</button>";
+    if ($("w-next")) $("w-next").onclick = () => {
+      if (state.step === 1) { state.name = $("wn").value; if (!state.name) return; }
+      if (state.step === 2) { const c = document.querySelector("input[name=tour]:checked"); if (!c) return; state.tour = c.value; }
+      state.step++; draw();
+    };
+    if ($("w-done")) $("w-done").onclick = () => { R.wizard = state.name + "/" + state.tour; };
+  };
+  draw();
+}
+
+if ($("pl")) {
+  let p = 1;
+  const draw = () => { $("pl").innerHTML = [1, 2, 3].map((i) => { const k = (p - 1) * 3 + i; return "<li><button type='button' data-k='" + k + "'>Add lamp " + k + " to list</button></li>"; }).join(""); for (const b of $("pl").querySelectorAll("button")) b.onclick = () => { R.picked = b.dataset.k; }; };
+  on("pn", "click", () => { p++; draw(); });
+  draw();
+}
+
+on("tab-b", "click", () => { $("tab-a").setAttribute("aria-selected", "false"); $("tab-b").setAttribute("aria-selected", "true"); $("tabpanel").innerHTML = "<button type='button' id='helpful'>Mark top review helpful</button>"; $("helpful").onclick = () => { R.tab = "helpful"; }; });
+on("acc", "click", () => { $("acc").setAttribute("aria-expanded", "true"); $("acc-p").classList.remove("gone"); });
+on("sw", "click", () => { const v = $("sw").getAttribute("aria-checked") !== "true"; $("sw").setAttribute("aria-checked", String(v)); R.dark = v; });
+on("plus", "click", () => { $("qty").textContent = String(Number($("qty").textContent) + 1); R.qty = Number($("qty").textContent); });
+if ($("sl")) {
+  const items = [["Arc lamp", 120], ["Desk lamp", 30], ["Floor lamp", 75]];
+  const draw = () => { const v = $("sort").value; const list = [...items]; if (v === "low") list.sort((a, b) => a[1] - b[1]); if (v === "high") list.sort((a, b) => b[1] - a[1]); $("sl").innerHTML = list.map((i, k) => "<li>" + (k + 1) + ". " + i[0] + " $" + i[1] + "</li>").join(""); R.sortFirst = list[0][0]; R.sorted = v; };
+  on("sort", "change", draw); draw();
+}
+on("mx", "click", () => { $("modal").remove(); R.modal = "closed"; });
+on("ta", "input", () => { R.ta = $("ta").value; });
+for (const c of document.querySelectorAll("section[data-s=checklist] input")) c.addEventListener("change", () => { R.diet = Array.from(document.querySelectorAll("section[data-s=checklist] input:checked")).map((x) => x.value).join(","); });
+on("af", "change", () => {
+  const l = $("afl");
+  l.setAttribute("aria-busy", "true"); l.innerHTML = "<li>Loading…</li>";
+  setTimeout(() => { l.innerHTML = "<li><a href='#budget' id='budget'>Budget lamp $35</a></li>"; l.removeAttribute("aria-busy"); $("budget").onclick = () => { R.filtered = "budget"; }; }, 900);
+});
+on("file", "dblclick", () => { R.opened = "report"; });
+for (const id of ["ship-std", "ship-exp"]) on(id, "click", () => { for (const o of ["ship-std", "ship-exp"]) $(o).setAttribute("aria-checked", String(o === id)); R.ship = id; });
+if ($("lm")) {
+  let n = 0;
+  const more = () => { for (let i = 0; i < 3; i++) { n++; const li = document.createElement("li"); li.textContent = "Review " + n + (n === 8 ? ": the bulb lasted 4 years" : ": fine"); $("lm").append(li); } };
+  more(); on("lmb", "click", more);
+}
+</script>
+</body>
+</html>

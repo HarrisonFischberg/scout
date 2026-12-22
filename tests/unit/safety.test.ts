@@ -111,7 +111,9 @@ describe("task action classifier", () => {
   it("asks for a coordinate click on something the structure cannot name, but not for a named one", () => {
     expect(classifyTaskAction({ type: "click", target: { x: 10, y: 20 } }, { name: "", role: "generic", tag: "div" })).toMatchObject({ sensitive: true, kind: "personal_data" });
     expect(classifyTaskAction({ type: "click", target: { x: 10, y: 20 } }, { name: "Show more", role: "button", tag: "button" }).sensitive).toBe(false);
-    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "", role: "generic", tag: "div" }).sensitive).toBe(false);
+    // Since 2026-12 a ref can name something the page only made clickable; with no words it asks too (stricter than before).
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "", role: "generic", tag: "div" }).sensitive).toBe(true);
+    expect(classifyTaskAction({ type: "click", target: { ref: "e1" } }, { name: "", role: "button", tag: "button" }).sensitive).toBe(false);
   });
 
   it("never confirms scrolling, waiting, screenshots, dragging, right-clicks, or a missing target", () => {
