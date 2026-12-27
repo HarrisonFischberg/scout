@@ -13,6 +13,8 @@ export type ContentRequest =
   // Part 3 Scout mode (src/actions/task-dom.ts): what is at a target, and one allow-listed action.
   | { type: "scout:task-probe"; target: Target | "focused" }
   | { type: "scout:task-act"; action: TaskAction }
+  /** Resolves once the page has stopped changing (or a short time limit passed). */
+  | { type: "scout:task-settle" }
   // Store cart API (Shopify, WooCommerce, BigCommerce), T031/T040: same-origin, user's session, never checkout.
   | { type: "scout:cart-info" }
   | { type: "scout:cart-update"; discount: string }

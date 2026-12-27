@@ -26,7 +26,7 @@ if (!g[FLAG]) {
 
   const snapshot = (limits: { maxElements?: number; maxTextChars?: number; couponScope?: boolean; taskScope?: boolean } = {}): Snapshot => {
     const nodeToEl = new Map<SnapNode, Element>();
-    const root = fromElement(document.documentElement, nodeToEl);
+    const root = fromElement(document.documentElement, nodeToEl, { rich: limits.taskScope === true });
     const next = new Map<string, Element>();
     const snap = buildSnapshot(root, {
       url: location.href,
@@ -55,6 +55,12 @@ if (!g[FLAG]) {
           else control.href = el.href;
         }
         if (el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox")) control.selected = el.checked;
+        if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
+          // Why a form refuses to send: the browser's own message never appears in the page.
+          if (el.required) control.required = true;
+          if (el.getAttribute("aria-invalid") === "true") control.invalid = "invalid";
+          else if (el.value && !el.validity.valid) control.invalid = el.validationMessage.replace(/\s+/g, " ").slice(0, 120) || "invalid";
+        }
         if (el instanceof HTMLSelectElement) {
           const label = (option: HTMLOptionElement) => option.label.trim().slice(0, 80);
           control.value = Array.from(el.selectedOptions).map(label).join(", ").slice(0, 200);
@@ -101,6 +107,35 @@ if (!g[FLAG]) {
     ...(meta('link[rel="canonical"]') ? { canonical: meta('link[rel="canonical"]') } : {}),
   });
 
+  // Scout mode reads the page after acting on it. A page that is still
+  // redrawing (a filter reloading its list, a menu animating in) would be read
+  // half-done, so wait until it has been quiet for a moment, within a limit.
+  const settled = (quietMs = 200, maxMs = 2000, busyMaxMs = 3000): Promise<boolean> =>
+    new Promise((resolve) => {
+      const started = Date.now();
+      let last = started;
+      // Scout's own glow and marker animate; only the page's changes count.
+      const own = (n: Node | null): boolean => {
+        const el = n instanceof Element ? n : n?.parentElement;
+        return !!el?.closest("[id^='safari-scout'], [data-scout-overlay]");
+      };
+      const observer = new MutationObserver((records) => {
+        if (records.some((r) => !own(r.target))) last = Date.now();
+      });
+      observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+      const check = (): void => {
+        const now = Date.now();
+        // A region marked busy is still loading, however quiet it looks.
+        const busy = document.querySelector('[aria-busy="true"]') !== null;
+        const quiet = !busy && now - last >= quietMs;
+        if (quiet || now - started >= (busy ? busyMaxMs : maxMs)) {
+          observer.disconnect();
+          resolve(quiet);
+        } else setTimeout(check, 50);
+      };
+      setTimeout(check, 50);
+    });
+
   g[HANDLER] = (req: ContentRequest): Promise<unknown> | Snapshot | object | null => {
     if (req.type === "scout:snapshot") return snapshot(req);
     if (req.type === "scout:act") {
@@ -109,6 +144,7 @@ if (!g[FLAG]) {
     }
     if (req.type === "scout:task-probe") return taskDomPage(refs, window).probe(req.target);
     if (req.type === "scout:task-act") return performTaskAction(taskDomPage(refs, window), req.action);
+    if (req.type === "scout:task-settle") return settled();
     if (req.type === "scout:cart-info") return storeCartInfo();
     if (req.type === "scout:cart-update") return storeCartUpdate(String(req.discount ?? ""));
     if (req.type === "scout:store-codes") return storeHomeText().then((t) => (t ? codesWithContext(t) : []));

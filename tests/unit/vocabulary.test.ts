@@ -5,8 +5,8 @@ import { performTaskAction, type ProbeResult, type TaskPage } from "../../src/ac
 import { ACTION_TYPES, describeAction, parseBatch, parseTaskAction, scaleToViewport, targetOf } from "../../src/actions/vocabulary";
 
 describe("action vocabulary", () => {
-  it("lists exactly the twelve allowed actions", () => {
-    expect([...ACTION_TYPES]).toEqual(["click", "double_click", "right_click", "type", "key", "scroll", "scroll_to_element", "drag", "fill_field", "wait", "screenshot", "navigate"]);
+  it("lists exactly the fourteen allowed actions", () => {
+    expect([...ACTION_TYPES]).toEqual(["click", "double_click", "right_click", "hover", "type", "key", "scroll", "scroll_to_element", "drag", "fill_field", "wait", "screenshot", "navigate", "back"]);
   });
 
   it("rejects unknown actions and malformed ones", () => {

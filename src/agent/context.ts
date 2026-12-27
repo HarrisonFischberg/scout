@@ -18,12 +18,18 @@ function describe(e: SnapElement, base: string): string {
     } catch { /* Ignore malformed destinations. */ }
   }
   return safe(e.role + " " + JSON.stringify(e.name)
+    + (e.type && SPECIAL_TYPES.test(e.type) ? " type=" + e.type : "")
     + (e.value !== undefined ? " value=" + JSON.stringify(e.value) : "")
     + (e.disabled ? " disabled" : "")
+    + (e.required ? " required" : "")
+    + (e.invalid ? " invalid=" + JSON.stringify(e.invalid) : "")
     + (e.expanded === undefined ? "" : e.expanded ? " expanded" : " collapsed")
     + (e.selected === undefined ? "" : e.selected ? " selected" : " unselected")
     + (e.choices ? " available=" + JSON.stringify(e.choices) : "")) + link;
 }
+
+/** Input types whose value has a set format or that Scout cannot fill; the model should know which it faces. */
+const SPECIAL_TYPES = /^(date|time|datetime-local|month|week|number|range|email|tel|url|file|color)$/;
 
 type Row = { text: string; score: number; order: number };
 
