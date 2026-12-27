@@ -11,6 +11,7 @@ export const ACTION_TYPES = [
   "click",
   "double_click",
   "right_click",
+  "hover",
   "type",
   "key",
   "scroll",
@@ -20,6 +21,7 @@ export const ACTION_TYPES = [
   "wait",
   "screenshot",
   "navigate",
+  "back",
 ] as const;
 
 export type ActionType = (typeof ACTION_TYPES)[number];
@@ -31,6 +33,8 @@ export type ScrollDirection = "up" | "down" | "left" | "right" | "top" | "bottom
 
 export type TaskAction =
   | { type: "click" | "double_click" | "right_click"; target: Target }
+  /** Moves the pointer onto the target without pressing: opens menus that open on hover. */
+  | { type: "hover"; target: Target }
   /** Types into `target`, or into the focused element when no target is given. */
   | { type: "type"; text: string; target?: Target }
   | { type: "key"; key: string; modifiers: KeyModifier[]; target?: Target }
@@ -42,7 +46,9 @@ export type TaskAction =
   | { type: "wait"; ms: number }
   | { type: "screenshot" }
   /** Opens an address in the tab Scout controls (the worker sets the tab's URL; page keys cannot reach the address bar). */
-  | { type: "navigate"; url: string };
+  | { type: "navigate"; url: string }
+  /** The browser's Back, to a page this task came from. */
+  | { type: "back" };
 
 export const KEY_MODIFIERS = ["shift", "control", "alt", "meta"] as const;
 export type KeyModifier = (typeof KEY_MODIFIERS)[number];
@@ -120,6 +126,7 @@ export function parseTaskAction(raw: unknown): ParsedAction {
     case "click":
     case "double_click":
     case "right_click":
+    case "hover":
     case "scroll_to_element":
       if (!target) return bad(type, type + " needs a target: an element ref like e12, or x and y in screenshot pixels.");
       return done({ type: type as "click", target });
@@ -160,6 +167,8 @@ export function parseTaskAction(raw: unknown): ParsedAction {
     }
     case "screenshot":
       return done({ type: "screenshot" });
+    case "back":
+      return done({ type: "back" });
     case "navigate": {
       if (typeof raw.url !== "string" || raw.url.trim() === "") return bad(type, "navigate needs a url, for example https://www.google.com.");
       const url = navigableUrl(raw.url);
@@ -187,6 +196,7 @@ export function targetOf(action: TaskAction): Target | undefined {
     case "click":
     case "double_click":
     case "right_click":
+    case "hover":
     case "scroll_to_element":
     case "fill_field":
       return action.target;
@@ -231,6 +241,8 @@ export function describeAction(action: TaskAction, targetName?: string): string 
       return "double-click" + t;
     case "right_click":
       return "right-click" + t;
+    case "hover":
+      return "point at" + t;
     case "type":
       return "type " + action.text.length + (action.text.length === 1 ? " character" : " characters") + (t ? " into" + t : "");
     case "key":
@@ -249,5 +261,7 @@ export function describeAction(action: TaskAction, targetName?: string): string 
       return "take a screenshot";
     case "navigate":
       return "go to " + (bareHost(action.url) || action.url.slice(0, 60));
+    case "back":
+      return "go back";
   }
 }

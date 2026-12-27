@@ -280,6 +280,7 @@ export class TaskHost {
         snapshot: async () => (await deps.content(tabId, { type: "scout:snapshot", taskScope: true })) as never,
         probe: async (target) => (await deps.content(tabId, { type: "scout:task-probe", target })) as never,
         act: async (action) => (await deps.content(tabId, { type: "scout:task-act", action })) as never,
+        settle: () => deps.content(tabId, { type: "scout:task-settle" }),
         overlay: async (cmd) => void (await deps.overlay(tabId, overlayReq(cmd))),
         screenshot: async () => {
           const now = await deps.tab(tabId);

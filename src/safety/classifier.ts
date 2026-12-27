@@ -27,6 +27,8 @@ export interface TargetInfo {
   href?: string;
   redacted?: boolean;
   inForm?: boolean;
+  /** The form is the site's own search box (src/actions/task-dom.ts): running a search sends nothing personal. */
+  search?: boolean;
 }
 
 export const KIND_LABEL: Record<SensitiveKind, string> = {
@@ -96,7 +98,7 @@ export function classifyActivation(el: TargetInfo): Classification {
   for (const rule of RULES) {
     if (rule.test.test(label)) return { sensitive: true, kind: rule.kind, reason: rule.reason };
   }
-  if (el.type === "submit" || (el.role === "button" && el.inForm && /\b(submit|continue|next|apply|save|confirm|go)\b/i.test(el.name))) {
+  if (!el.search && (el.type === "submit" || ((el.role === "button" || el.role === "generic" || el.role === "clickable") && el.inForm && /\b(submit|continue|next|apply|save|confirm|go)\b/i.test(el.name)))) {
     return { sensitive: true, kind: "personal_data", reason: "This submits a form, which may send personal information." };
   }
   if (el.href !== undefined && FILE_HREF.test(el.href)) {
@@ -149,7 +151,9 @@ export function classifyTaskAction(action: TaskAction, target: TargetInfo | null
     // A coordinate click on something the page's structure cannot name: there
     // was no way to check it, so ask (ported from the parallel Part 3 branch).
     const t = (action as { target?: unknown }).target;
-    if (!c.sensitive && typeof t === "object" && t !== null && "x" in t && !target.name.trim()) {
+    // The same goes for something the page only made clickable, with no words at all.
+    const unmarked = target.role === "generic" || target.role === "clickable";
+    if (!c.sensitive && typeof t === "object" && t !== null && ("x" in t || unmarked) && !target.name.trim()) {
       return { sensitive: true, kind: "personal_data", reason: "This clicks something the page's structure does not identify." };
     }
     return c;
@@ -164,7 +168,7 @@ export function classifyTaskAction(action: TaskAction, target: TargetInfo | null
     const c = classifyActivation(target);
     if (c.sensitive) return c;
   }
-  if (action.type === "key" && action.key === "Enter" && target?.inForm && !/^(textarea)$/i.test(target.tag ?? "")) {
+  if (action.type === "key" && action.key === "Enter" && target?.inForm && !target.search && !/^(textarea)$/i.test(target.tag ?? "")) {
     return { sensitive: true, kind: "personal_data", reason: "Pressing Enter here submits the form." };
   }
   return { sensitive: false };
