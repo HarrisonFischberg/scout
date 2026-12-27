@@ -75,13 +75,18 @@ export function readingStep(o: {
   page: boolean;
   /** A YouTube video: the panel reads its captions. */
   video: boolean;
+  /** The video's comments are read too. */
+  comments?: boolean;
   /** An Instagram post: the panel reads its photos or video frames. */
   instagram: boolean;
   /** Tabs attached with @. */
   tabs: number;
 }): string | null {
   const tabs = o.tabs === 1 ? "1 tab" : o.tabs + " tabs";
-  if (o.page && o.video) return o.tabs ? "Getting the video’s captions and " + tabs : "Getting the video’s captions";
+  if (o.page && o.video) {
+    const what = o.comments ? "Getting the video’s captions and comments" : "Getting the video’s captions";
+    return o.tabs ? what + " and " + tabs : what;
+  }
   if (o.page && o.instagram) return o.tabs ? "Looking at the post and " + tabs : "Looking at the post";
   if (o.page) return o.tabs ? "Reading the page and " + tabs : "Reading the page";
   if (o.tabs) return "Reading " + tabs;

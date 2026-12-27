@@ -99,7 +99,7 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
       return null;
     }
   };
-  const extract = async (tabId: number): Promise<unknown> => {
+  const extract = async (tabId: number, commentsFor?: string): Promise<unknown> => {
     const started = Date.now();
     // What is left of the page read's 8 s for a special read, so the plain page, already read, still gets back in time (audit 2026-11-10).
     const left = (cap: number): number => Math.max(0, Math.min(cap, PAGE_TIMEOUT_MS - (Date.now() - started) - 500));
@@ -131,7 +131,8 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
       return (r?.result as FetchResult | undefined) ?? { status: 0, text: "" };
     };
     const video = await Promise.race([
-      loadVideo(id, fetcher, navigator.language || "en").catch(() => null),
+      // Comments only when asked for; they stop a little before the video read's own limit.
+      loadVideo(id, fetcher, navigator.language || "en", commentsFor === id ? Date.now() + Math.max(0, left(VIDEO_TIMEOUT_MS) - 700) : undefined).catch(() => null),
       new Promise<null>((r) => setTimeout(() => r(null), left(VIDEO_TIMEOUT_MS))),
     ]);
     if (!video) return raw;
@@ -336,8 +337,9 @@ export function createScoutWorker(storage: StorageArea | undefined, options: Wor
     "task.workflows": () => taskHost.workflows(),
     "task.pauseAfterStep": (p: { task_id: string }) => taskHost.pauseAfterStep(p.task_id),
     "task.status": (p: { tab_id: number }) => taskHost.status(p.tab_id),
-    "context.read": async (p: { current_tab?: number; attached: number[]; selected?: { id: number; url: string }[]; include_current: boolean }) => {
+    "context.read": async (p: { current_tab?: number; attached: number[]; selected?: { id: number; url: string }[]; include_current: boolean; comments?: string }) => {
       const deps = await gatherDeps();
+      if (p.comments) deps.extract = (tabId) => extract(tabId, p.comments);
       if (p.selected) deps.expectedUrls = new Map(p.selected.map((t) => [t.id, t.url]));
       const current = p.include_current && p.current_tab !== undefined && deps.access.readCurrent ? [p.current_tab] : [];
       const reads = await readTabs([...current, ...p.attached], deps);

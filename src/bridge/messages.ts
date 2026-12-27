@@ -140,8 +140,10 @@ export const REQUESTS = {
         attached: { array: "number" },
         selected: { array: { object: { id: "number", url: "string" } } },
         include_current: "boolean",
+        /** The video whose comments the chat asks about (src/context/youtube.ts). */
+        comments: "string",
       },
-      optional: ["current_tab", "selected"],
+      optional: ["current_tab", "selected", "comments"],
     },
   },
   /** Starts an answer on the Scout server (src/server/engine.ts). Events follow on the port. */
