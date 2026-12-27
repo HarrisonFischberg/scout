@@ -158,6 +158,37 @@ test("on a YouTube video Scout reads the captions, offers video starters, and [m
   expect(await page.evaluate(() => (globalThis as unknown as { __seeks?: unknown[] }).__seeks)).toEqual([[ID, 245]]);
 });
 
+test("on a YouTube video, asking about the comments reads them and keeps them for follow-ups", async ({ page }) => {
+  const ID = "aaaaaaaaaaa";
+  const data = { contents: [{ itemSectionRenderer: { sectionIdentifier: "comment-item-section", contents: [{ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: "t" } } } }] } }] };
+  const comments = { frameworkUpdates: { entityBatchUpdate: { mutations: [{ payload: { commentEntityPayload: { properties: { content: { content: "The second step saved me an hour" }, replyLevel: 0 }, toolbar: { likeCountNotliked: "87" } } } }] } } };
+  const sent: string[] = [];
+  await openPopup(page, {
+    keys: { anthropic: GOOD_KEY },
+    pageData: { url: "https://www.youtube.com/watch?v=" + ID, title: "Synthetic talk - YouTube", text: "Recommended videos." },
+    tabFetch: {
+      "/watch": { status: 200, text: "<script>var ytInitialData = " + JSON.stringify(data) + ";</script>" },
+      "/youtubei/v1/next": { status: 200, text: JSON.stringify(comments) },
+    },
+  });
+  await page.route("https://api.anthropic.com/v1/messages", (r) => {
+    sent.push(r.request().postData() ?? "");
+    return r.fulfill({ status: 200, contentType: "text/event-stream", body: sseText("Viewers liked the second step.") });
+  });
+  const log = page.getByRole("log");
+  const box = page.locator("#question");
+  await box.fill("Review the comments");
+  await box.press("Enter");
+  await expect(log.locator(".msg.assistant").last()).toContainText("Viewers liked the second step.");
+  expect(sent[sent.length - 1]).toContain("viewer, 87 likes");
+
+  await box.fill("Any criticism?");
+  await box.press("Enter");
+  await expect(log.locator(".msg.assistant")).toHaveCount(2);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toContain("The second step saved me an hour");
+});
+
 test("on an Instagram reel Scout offers post starters and sends the post's frames with what Instagram says about it", async ({ page }) => {
   const FRAME = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
   let sent = "";

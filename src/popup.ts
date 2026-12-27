@@ -47,7 +47,7 @@ import { isKeyProblem } from "./providers/errors";
 import { APPLE_MODEL, APPLE_MODEL_LABEL, APPLE_UNAVAILABLE_TEXT, appleGenerate, appleStatus, createApple, type AppleStatus } from "./providers/apple";
 import { INSTAGRAM_SUMMARY_PROMPT, shoppingSite, siteIconUrl, siteStarterLabel, suggestionsFor, VIDEO_SUMMARY_PROMPT } from "./panel/suggestions";
 import { readsInstagramPost } from "./context/instagram";
-import { seekVideo, youtubeVideoId } from "./context/youtube";
+import { seekVideo, wantsComments, youtubeVideoId } from "./context/youtube";
 import { readingStep, stepText, waitingStep } from "./chat/steps";
 import { createStepLine, type StepLine } from "./panel/step-line";
 import { accessView } from "./panel/access-view";
@@ -542,6 +542,8 @@ async function main(): Promise<void> {
    */
   let connecting: Promise<void> | null = null;
   const history: ChatMessage[] = [];
+  /** Videos whose comments this chat has asked about; theirs alone are read again. */
+  const commentVideos = new Set<string>();
   /** Was the last message about the page? A short follow-up keeps its topic. */
   let lastScope: QuestionScope | undefined;
   /** The answer streaming now (Part 2), if any. */
@@ -1064,6 +1066,7 @@ async function main(): Promise<void> {
     log.replaceChildren();
     confirmBox.hidden = true;
     history.length = 0;
+    commentVideos.clear();
     lastScope = undefined;
     updateEmpty();
   }
@@ -2089,11 +2092,18 @@ async function main(): Promise<void> {
     // A general question goes without the page (src/chat/intent.ts); the page
     // stays shared with the answer, so read_page can still fetch it.
     // The full-window page is a plain chat with no page or browser (owner, 2026-11-02).
+    // A YouTube video's comments are read only once this chat has asked about them, then kept for follow-ups.
+    const videoId = youtubeVideoId(tab.url);
+    const askedComments = !!videoId && wantsComments(trimmed);
+    if (askedComments) commentVideos.add(videoId);
+    const comments = videoId && commentVideos.has(videoId) ? videoId : "";
+    // "Any criticism?" after a comments question is still about this video.
+    const aboutViewers = askedComments || (!!comments && lastScope === "page");
     let scope: QuestionScope = STANDALONE
       ? "chat"
       : cont || redo
         ? (lastScope ?? "page")
-        : comparing || isSummary || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
+        : comparing || isSummary || aboutViewers || trimmed === EXPLAIN_QUESTION || siteStarterLabel(trimmed)
           ? "page"
           : images.length
             ? "general"
@@ -2142,7 +2152,7 @@ async function main(): Promise<void> {
     v.step =
       (cont || redo || STANDALONE
         ? null
-        : readingStep({ page: scope === "page", video, instagram: readsInstagramPost(tab.url), tabs: granted ? extra.length : 0 })) ??
+        : readingStep({ page: scope === "page", video, comments: !!comments, instagram: readsInstagramPost(tab.url), tabs: granted ? extra.length : 0 })) ??
       waitingStep({ summary: isSummary, video, continued: !!cont });
     renderView(id);
     // The step line in the answer says what is happening (owner, 2026-11-08); the status line stays clear.
@@ -2173,6 +2183,7 @@ async function main(): Promise<void> {
             ...(granted ? extra.map(({ id, url }) => ({ id, url })) : []),
           ],
           include_current: scope === "page",
+          ...(comments ? { comments } : {}),
         },
         { timeoutMs: 15_000 },
       ).catch(() => null);

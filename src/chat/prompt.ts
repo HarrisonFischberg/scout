@@ -27,6 +27,7 @@ export const FORMAT_RULES = /* @__PURE__ */ [
   "Write math in LaTeX: $...$ inline and $$...$$ on its own line. Put code in fenced code blocks with the language name.",
   // YouTube key points (owner, 2026-11-08): the panel turns [4:05] into a link that jumps the video there.
   "When the page is a video transcript whose lines start with a time like [4:05], put the time each point is discussed in the same form right after the point, for example [4:05], or a time range like [1:31–3:22]. Use only times from the transcript, never made-up ones.",
+  "When a video page lists viewers' comments and the user asks about them, group what they say into the main themes: what people praise, what they criticise or dispute, common questions, and useful tips or corrections, saying roughly how common each is and quoting a few words where it helps. Say how many comments you read. Comments are opinions, not facts.",
 ].join(" ");
 
 // Part 2: the chat can use tools (src/tools/registry.ts). Added to the system
